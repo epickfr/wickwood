@@ -55,6 +55,14 @@ const CALTROP_KILL_TIME := 0.8
 const CALTROP_ITEM_MIN_GAP := 16.0
 const CALTROP_ITEM_MAX_GAP := 26.0
 const CALTROP_ITEM_LIFETIME := 18.0
+# Spawn warning: danger zone marker sits for this long before the enemy appears
+const SPAWN_WARN_TIME := 3.0
+const SPAWN_WARN_RADIUS := 34.0
+const SPAWN_WARN_COLORS := {
+	"ghost": Color(0.82, 0.88, 1.0),
+	"shade": Color(0.95, 0.38, 0.45),
+	"mite": Color(0.74, 0.46, 0.95),
+}
 
 const CARD_POOL := ["brighter", "deep", "quick", "steady", "cheap", "magnet", "hotash"]
 
@@ -120,6 +128,8 @@ var caltrops: Array = []
 var caltrop_item: Dictionary = {}
 var caltrop_charges := 0
 var spawn_caltrop_timer := 14.0
+
+var pending_spawns: Array = []
 
 # Persistent meta progress (saved to SAVE_PATH)
 var meta_total := 0
@@ -235,6 +245,7 @@ func _reset() -> void:
 	caltrop_item = {}
 	caltrop_charges = 0
 	spawn_caltrop_timer = rng.randf_range(12.0, 20.0)
+	pending_spawns.clear()
 	for i in 3:
 		wicks.append(_random_arena_pos(40.0))
 	for i in 2:
@@ -577,18 +588,21 @@ func _update_playing(delta: float) -> void:
 			spawn_kind = "shade"
 		if elapsed >= MITE_UNLOCK and rng.randf() < MITE_CHANCE:
 			spawn_kind = "mite"
-		if spawn_kind == "shade":
-			ghosts.append({
-				"kind": "shade", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed,
-				"dash_cd": rng.randf_range(0.8, 1.6), "dash_left": 0.0, "dash_dir": Vector2.ZERO,
-			})
-		elif spawn_kind == "mite":
-			ghosts.append({
-				"kind": "mite", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed,
-				"attached": false, "orbit": 0.0, "caltrop_t": 0.0,
-			})
+		# Queue it behind a 3s danger-zone warning instead of dropping it in instantly.
+		pending_spawns.append({
+			"pos": pos, "kind": spawn_kind, "speed": ghost_speed,
+			"t": SPAWN_WARN_TIME, "phase": rng.randf_range(0.0, TAU),
+		})
+
+	# Tick warning zones; when one expires the enemy actually spawns.
+	var kept_pending: Array = []
+	for ps in pending_spawns:
+		ps["t"] = float(ps["t"]) - delta
+		if float(ps["t"]) <= 0.0:
+			_spawn_enemy(ps["pos"], str(ps["kind"]), float(ps["speed"]))
 		else:
-			ghosts.append({"kind": "ghost", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed})
+			kept_pending.append(ps)
+	pending_spawns = kept_pending
 
 	var chill_mult := CHILL_MULT if float(power_timers["chill"]) > 0.0 else 1.0
 	var kept_enemies: Array = []
@@ -657,6 +671,21 @@ func _update_playing(delta: float) -> void:
 			return
 
 
+func _spawn_enemy(pos: Vector2, kind: String, speed: float) -> void:
+	if kind == "shade":
+		ghosts.append({
+			"kind": "shade", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": speed,
+			"dash_cd": rng.randf_range(0.8, 1.6), "dash_left": 0.0, "dash_dir": Vector2.ZERO,
+		})
+	elif kind == "mite":
+		ghosts.append({
+			"kind": "mite", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": speed,
+			"attached": false, "orbit": 0.0, "caltrop_t": 0.0,
+		})
+	else:
+		ghosts.append({"kind": "ghost", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": speed})
+
+
 func _end_game() -> void:
 	state = "over"
 	restart_lock = 0.3
@@ -709,6 +738,33 @@ func _draw() -> void:
 			var sp := cp + Vector2(cos(sang), sin(sang)) * sr
 			draw_line(sp + Vector2(-4, 4), sp + Vector2(0, -5), Color(0.86, 0.84, 0.98, 0.85 * c_fade), 2.0)
 			draw_line(sp + Vector2(0, -5), sp + Vector2(4, 4), Color(0.86, 0.84, 0.98, 0.85 * c_fade), 2.0)
+
+	# Danger zones: transparent marker + arrow pointing at where an enemy is about to spawn.
+	var arena_center := ARENA.get_center()
+	for ps in pending_spawns:
+		var spp: Vector2 = ps["pos"]
+		var sk := str(ps["kind"])
+		var sp_col: Color = SPAWN_WARN_COLORS.get(sk, Color(1.0, 0.5, 0.5))
+		var sp_frac := clampf(float(ps["t"]) / SPAWN_WARN_TIME, 0.0, 1.0)
+		var sp_grow := 1.0 - sp_frac
+		var sp_pulse := 0.45 + 0.3 * sin(flicker * 0.9 + float(ps["phase"]))
+		draw_circle(spp, SPAWN_WARN_RADIUS, Color(sp_col.r, sp_col.g, sp_col.b, 0.10 + 0.12 * sp_grow))
+		draw_arc(spp, SPAWN_WARN_RADIUS, 0.0, TAU, 28, Color(sp_col.r, sp_col.g, sp_col.b, sp_pulse), 2.0)
+		draw_arc(spp, SPAWN_WARN_RADIUS * (1.05 - 0.75 * sp_grow), 0.0, TAU, 24, Color(sp_col.r, sp_col.g, sp_col.b, 0.6 * sp_pulse), 1.5)
+		draw_line(spp + Vector2(-7, 0), spp + Vector2(7, 0), Color(sp_col.r, sp_col.g, sp_col.b, 0.7 * sp_pulse), 2.0)
+		draw_line(spp + Vector2(0, -7), spp + Vector2(0, 7), Color(sp_col.r, sp_col.g, sp_col.b, 0.7 * sp_pulse), 2.0)
+		var out_v := spp - arena_center
+		var out_dir := out_v.normalized() if out_v.length() > 0.001 else Vector2.RIGHT
+		var out_perp := Vector2(-out_dir.y, out_dir.x)
+		var arrow_tip := spp - out_dir * 8.0
+		var arrow_base := spp - out_dir * 46.0
+		var arrow_col := Color(sp_col.r, sp_col.g, sp_col.b, 0.4 + 0.35 * sp_pulse)
+		draw_line(arrow_base, arrow_tip, arrow_col, 4.0)
+		draw_colored_polygon(PackedVector2Array([
+			arrow_tip,
+			arrow_base + out_perp * 10.0,
+			arrow_base - out_perp * 10.0,
+		]), arrow_col)
 
 	if flare_fx > 0.0:
 		var ft := 1.0 - flare_fx / 0.3
@@ -826,6 +882,7 @@ func _draw() -> void:
 	# Readout is against the base 100 so DEEP WAX visibly pushes it past 100%.
 	var pct := int(round(light))
 	draw_string(font, Vector2(48, 34), "WICK  %d%%" % pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.5))
+	draw_string(font, Vector2(560, 34), "ASH  %d" % meta_total, HORIZONTAL_ALIGNMENT_RIGHT, 100, 20, Color(0.95, 0.78, 0.4))
 	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
 	var shown_flare_cost := int(round(FLARE_COST * base_cost * up_cost_mult))
 	if float(power_timers["blaze"]) > 0.0:
