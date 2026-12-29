@@ -299,10 +299,12 @@ func _draw() -> void:
 	draw_circle(player + Vector2(0, -18), fh * 0.32, Color(1.0, 0.92, 0.55, 0.98))
 
 	var font := ThemeDB.fallback_font
-	var pct := int(round(100.0 * light / up_max_wick))
+	# Readout is against the base 100 so DEEP WAX visibly pushes it past 100%.
+	var pct := int(round(light))
 	draw_string(font, Vector2(48, 34), "WICK  %d%%" % pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.5))
 	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
-	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs 25%% wick)", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.6, 0.6, 0.75))
+	var shown_flare_cost := int(round(FLARE_COST * up_cost_mult))
+	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs %d%% wick)" % shown_flare_cost, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.6, 0.6, 0.75))
 
 	if state == "draft":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.78))
