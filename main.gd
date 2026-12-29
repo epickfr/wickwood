@@ -10,7 +10,8 @@ const PLAYER_RADIUS := 14.0
 const FLARE_COST := 25.0
 const FLARE_RADIUS := 125.0
 const FLARE_COOLDOWN := 0.8
-const DRAFT_EVERY := 100
+const DRAFT_EVERY := 150
+const DRAFT_STEP := 75
 
 const CARD_POOL := ["brighter", "deep", "quick", "steady", "cheap", "magnet", "hotash"]
 
@@ -42,6 +43,7 @@ var up_wick_bonus := 0.0
 var up_cooldown_mult := 1.0
 
 var next_draft_score := DRAFT_EVERY
+var draft_count := 0
 var draft_cards: Array = []
 var draft_lock := 0.0
 
@@ -74,6 +76,7 @@ func _reset() -> void:
 	up_wick_bonus = 0.0
 	up_cooldown_mult = 1.0
 	next_draft_score = DRAFT_EVERY
+	draft_count = 0
 	draft_cards.clear()
 	draft_lock = 0.0
 	for i in 3:
@@ -160,7 +163,8 @@ func _card_info(id: String) -> Dictionary:
 
 func _update_playing(delta: float) -> void:
 	if score >= next_draft_score:
-		next_draft_score += DRAFT_EVERY
+		draft_count += 1
+		next_draft_score += DRAFT_EVERY + DRAFT_STEP * draft_count
 		draft_cards = _roll_cards()
 		draft_lock = 0.35
 		state = "draft"
