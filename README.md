@@ -12,6 +12,7 @@ Open the folder in Godot 4.8 or run Godot with `--path` pointed at this folder.
 
 - WASD or arrow keys: move
 - SPACE: flare - burns 25% wick, clears nearby ghosts for 50 points each
+- Every 100 score: pick one of three upgrade cards with 1, 2 or 3
 - R: restart after your flame goes out
 
 ## Files

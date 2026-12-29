@@ -10,6 +10,9 @@ const PLAYER_RADIUS := 14.0
 const FLARE_COST := 25.0
 const FLARE_RADIUS := 125.0
 const FLARE_COOLDOWN := 0.8
+const DRAFT_EVERY := 100
+
+const CARD_POOL := ["brighter", "deep", "quick", "steady", "cheap", "magnet", "hotash"]
 
 var rng := RandomNumberGenerator.new()
 var state := "playing"
@@ -27,6 +30,20 @@ var restart_lock := 0.0
 var flare_timer := 0.0
 var flare_fx := 0.0
 var flare_pos := Vector2.ZERO
+
+# upgrade multipliers - reset every run
+var up_flare_mult := 1.0
+var up_max_wick := 100.0
+var up_speed_mult := 1.0
+var up_drain_mult := 1.0
+var up_cost_mult := 1.0
+var up_pickup_mult := 1.0
+var up_wick_bonus := 0.0
+var up_cooldown_mult := 1.0
+
+var next_draft_score := DRAFT_EVERY
+var draft_cards: Array = []
+var draft_lock := 0.0
 
 
 func _ready() -> void:
@@ -48,6 +65,17 @@ func _reset() -> void:
 	flare_timer = 0.0
 	flare_fx = 0.0
 	flare_pos = Vector2.ZERO
+	up_flare_mult = 1.0
+	up_max_wick = 100.0
+	up_speed_mult = 1.0
+	up_drain_mult = 1.0
+	up_cost_mult = 1.0
+	up_pickup_mult = 1.0
+	up_wick_bonus = 0.0
+	up_cooldown_mult = 1.0
+	next_draft_score = DRAFT_EVERY
+	draft_cards.clear()
+	draft_lock = 0.0
 	for i in 3:
 		wicks.append(_random_arena_pos(40.0))
 	queue_redraw()
@@ -63,6 +91,13 @@ func _random_arena_pos(pad: float) -> Vector2:
 func _process(delta: float) -> void:
 	if state == "playing":
 		_update_playing(delta)
+	elif state == "draft":
+		draft_lock -= delta
+		if draft_lock <= 0.0:
+			for i in 3:
+				if Input.is_key_pressed(KEY_1 + i):
+					_pick_draft(i)
+					break
 	else:
 		restart_lock -= delta
 		if restart_lock <= 0.0 and Input.is_key_pressed(KEY_R):
@@ -70,7 +105,67 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+func _roll_cards() -> Array:
+	var pool: Array = CARD_POOL.duplicate()
+	pool.shuffle()
+	return pool.slice(0, 3)
+
+
+func _pick_draft(index: int) -> void:
+	if index < 0 or index >= draft_cards.size():
+		return
+	_apply_card(str(draft_cards[index]))
+	draft_cards.clear()
+	state = "playing"
+
+
+func _apply_card(id: String) -> void:
+	match id:
+		"brighter":
+			up_flare_mult *= 1.3
+		"deep":
+			up_max_wick += 25.0
+			light = minf(up_max_wick, light + 25.0)
+		"quick":
+			up_speed_mult *= 1.12
+		"steady":
+			up_drain_mult *= 0.82
+		"cheap":
+			up_cost_mult *= 0.8
+		"magnet":
+			up_pickup_mult *= 1.8
+			up_wick_bonus += 10.0
+		"hotash":
+			up_cooldown_mult *= 0.75
+
+
+func _card_info(id: String) -> Dictionary:
+	match id:
+		"brighter":
+			return {"name": "BRIGHTER WICK", "desc": "Flare radius\n+30%"}
+		"deep":
+			return {"name": "DEEP WAX", "desc": "Max wick +25\nand refill 25"}
+		"quick":
+			return {"name": "QUICK HANDS", "desc": "Move speed\n+12%"}
+		"steady":
+			return {"name": "STEADY FLAME", "desc": "Wick drains\n18% slower"}
+		"cheap":
+			return {"name": "CHEAP FLARE", "desc": "Flare costs\n20% less wick"}
+		"magnet":
+			return {"name": "WICK MAGNET", "desc": "Pickup reach x1.8\nwick gain +10"}
+		"hotash":
+			return {"name": "HOT ASH", "desc": "Flare cooldown\n25% faster"}
+	return {"name": "?", "desc": ""}
+
+
 func _update_playing(delta: float) -> void:
+	if score >= next_draft_score:
+		next_draft_score += DRAFT_EVERY
+		draft_cards = _roll_cards()
+		draft_lock = 0.35
+		state = "draft"
+		return
+
 	elapsed += delta
 
 	var dir := Vector2.ZERO
@@ -84,28 +179,29 @@ func _update_playing(delta: float) -> void:
 		dir.y += 1.0
 	if dir.length() > 0.0:
 		dir = dir.normalized()
-	player += dir * PLAYER_SPEED * delta
+	player += dir * PLAYER_SPEED * up_speed_mult * delta
 	player.x = clampf(player.x, ARENA.position.x + PLAYER_RADIUS, ARENA.end.x - PLAYER_RADIUS)
 	player.y = clampf(player.y, ARENA.position.y + PLAYER_RADIUS, ARENA.end.y - PLAYER_RADIUS)
 
 	flicker += delta * 18.0
 
+	var flare_cost := FLARE_COST * up_cost_mult
 	flare_timer = maxf(0.0, flare_timer - delta)
 	flare_fx = maxf(0.0, flare_fx - delta)
-	if Input.is_key_pressed(KEY_SPACE) and flare_timer <= 0.0 and light > FLARE_COST:
-		flare_timer = FLARE_COOLDOWN
+	if Input.is_key_pressed(KEY_SPACE) and flare_timer <= 0.0 and light > flare_cost:
+		flare_timer = FLARE_COOLDOWN * up_cooldown_mult
 		flare_fx = 0.3
 		flare_pos = player
-		light -= FLARE_COST
+		light -= flare_cost
 		var kept_ghosts: Array = []
 		for g in ghosts:
-			if g["pos"].distance_to(player) <= FLARE_RADIUS:
+			if g["pos"].distance_to(player) <= FLARE_RADIUS * up_flare_mult:
 				score += 50
 			else:
 				kept_ghosts.append(g)
 		ghosts = kept_ghosts
 
-	light = maxf(0.0, light - WICK_DRAIN * delta)
+	light = maxf(0.0, light - WICK_DRAIN * up_drain_mult * delta)
 	if light <= 0.0:
 		_end_game()
 		return
@@ -117,8 +213,8 @@ func _update_playing(delta: float) -> void:
 			wicks.append(_random_arena_pos(40.0))
 	var kept_wicks: Array = []
 	for w in wicks:
-		if player.distance_to(w) < PLAYER_RADIUS + 10.0:
-			light = minf(100.0, light + WICK_PICKUP)
+		if player.distance_to(w) < PLAYER_RADIUS + 10.0 * up_pickup_mult:
+			light = minf(up_max_wick, light + WICK_PICKUP + up_wick_bonus)
 			score += 25
 		else:
 			kept_wicks.append(w)
@@ -172,7 +268,7 @@ func _draw() -> void:
 
 	if flare_fx > 0.0:
 		var ft := 1.0 - flare_fx / 0.3
-		draw_arc(flare_pos, 20.0 + ft * FLARE_RADIUS, 0.0, TAU, 64, Color(1.0, 0.85, 0.45, 0.7 * (1.0 - ft)), 5.0)
+		draw_arc(flare_pos, 20.0 + ft * FLARE_RADIUS * up_flare_mult, 0.0, TAU, 64, Color(1.0, 0.85, 0.45, 0.7 * (1.0 - ft)), 5.0)
 
 	var breathe := 0.22 + 0.08 * sin(flicker)
 	draw_circle(player, 130.0 + 10.0 * sin(flicker * 0.7), Color(1.0, 0.72, 0.3, 0.06))
@@ -199,9 +295,27 @@ func _draw() -> void:
 	draw_circle(player + Vector2(0, -18), fh * 0.32, Color(1.0, 0.92, 0.55, 0.98))
 
 	var font := ThemeDB.fallback_font
-	draw_string(font, Vector2(48, 34), "WICK  %d%%" % int(round(light)), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.5))
+	var pct := int(round(100.0 * light / up_max_wick))
+	draw_string(font, Vector2(48, 34), "WICK  %d%%" % pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.5))
 	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
 	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs 25%% wick)", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.6, 0.6, 0.75))
+
+	if state == "draft":
+		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.78))
+		draw_string(font, Vector2(0, 120), "PICK A CARD", HORIZONTAL_ALIGNMENT_CENTER, 960, 40, Color(1.0, 0.85, 0.5))
+		for i in draft_cards.size():
+			var x := 130.0 + i * 240.0
+			var card_rect := Rect2(x, 170, 220, 220)
+			draw_rect(card_rect, Color(0.12, 0.11, 0.19, 0.96))
+			draw_rect(card_rect, Color(0.95, 0.78, 0.4, 0.9), false, 2.0)
+			var info := _card_info(str(draft_cards[i]))
+			draw_string(font, Vector2(x, 212), "[%d]" % (i + 1), HORIZONTAL_ALIGNMENT_CENTER, 220, 24, Color(0.95, 0.78, 0.4))
+			draw_string(font, Vector2(x, 258), str(info["name"]), HORIZONTAL_ALIGNMENT_CENTER, 220, 20, Color(1.0, 0.92, 0.75))
+			var ly := 310.0
+			for ln in str(info["desc"]).split("\n"):
+				draw_string(font, Vector2(x, ly), ln, HORIZONTAL_ALIGNMENT_CENTER, 220, 18, Color(0.82, 0.82, 0.92))
+				ly += 26.0
+		draw_string(font, Vector2(0, 430), "press 1, 2 or 3", HORIZONTAL_ALIGNMENT_CENTER, 960, 18, Color(0.65, 0.65, 0.8))
 
 	if state == "over":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.72))
