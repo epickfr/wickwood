@@ -159,6 +159,22 @@ const STAGES := [
 		"drain": 1.0, "ghost_speed": 1.0, "score": 1.5, "wick_bonus": 0.0, "flare": 1.0, "spawn_rate": 1.25},
 ]
 
+# Per-candle in-game look: body size/colour, wax trim, flame colours and flame scale.
+const CANDLE_LOOKS := {
+	"ember": {"body": Color(0.96, 0.93, 0.85), "w": 18.0, "h": 26.0, "trim": Color(0.96, 0.93, 0.85),
+		"outer": Color(1.0, 0.55, 0.12, 0.95), "inner": Color(1.0, 0.92, 0.55, 0.98), "wick": Color(0.2, 0.15, 0.1), "fscale": 1.0},
+	"tallow": {"body": Color(0.9, 0.82, 0.58), "w": 25.0, "h": 17.0, "trim": Color(0.72, 0.58, 0.32),
+		"outer": Color(1.0, 0.58, 0.16, 0.95), "inner": Color(1.0, 0.88, 0.58, 0.98), "wick": Color(0.25, 0.18, 0.1), "fscale": 0.8},
+	"beeswax": {"body": Color(0.98, 0.76, 0.25), "w": 20.0, "h": 26.0, "trim": Color(0.72, 0.46, 0.08),
+		"outer": Color(1.0, 0.7, 0.1, 0.95), "inner": Color(1.0, 0.96, 0.6, 0.98), "wick": Color(0.3, 0.18, 0.05), "fscale": 1.1},
+	"vigil": {"body": Color(0.52, 0.12, 0.16), "w": 14.0, "h": 34.0, "trim": Color(0.95, 0.78, 0.4),
+		"outer": Color(1.0, 0.32, 0.2, 0.95), "inner": Color(1.0, 0.82, 0.5, 0.98), "wick": Color(0.15, 0.05, 0.08), "fscale": 1.15},
+	"hollow": {"body": Color(0.3, 0.31, 0.38), "w": 12.0, "h": 30.0, "trim": Color(0.8, 0.85, 0.95),
+		"outer": Color(0.3, 0.85, 0.95, 0.95), "inner": Color(0.8, 1.0, 1.0, 0.98), "wick": Color(0.08, 0.1, 0.12), "fscale": 0.9},
+	"blacklight": {"body": Color(0.1, 0.07, 0.16), "w": 18.0, "h": 28.0, "trim": Color(0.72, 0.45, 1.0),
+		"outer": Color(0.65, 0.25, 1.0, 0.95), "inner": Color(0.95, 0.6, 1.0, 0.98), "wick": Color(0.5, 0.35, 0.9), "fscale": 1.05},
+}
+
 var owned_stages: Array = ["parlour"]
 var stage_id := "parlour"
 var shop_tab := 0
@@ -797,6 +813,51 @@ func _end_game() -> void:
 	queue_redraw()
 
 
+func _candle_look() -> Dictionary:
+	return CANDLE_LOOKS.get(candle_id, CANDLE_LOOKS["ember"])
+
+
+func _draw_player(fh: float) -> void:
+	var look := _candle_look()
+	var bw := float(look["w"])
+	var bh := float(look["h"])
+	var top_y := 20.0 - bh
+	var body: Color = look["body"]
+	var trim: Color = look["trim"]
+	var outer: Color = look["outer"]
+	var inner: Color = look["inner"]
+	draw_rect(Rect2(player + Vector2(-bw * 0.5, top_y), Vector2(bw, bh)), body)
+	match candle_id:
+		"tallow":
+			# squat candle with wax drips down the sides
+			draw_circle(player + Vector2(-bw * 0.5 + 2.0, top_y + 3.0), 4.0, body)
+			draw_circle(player + Vector2(bw * 0.5 - 2.0, top_y + 5.0), 3.0, body)
+			draw_circle(player + Vector2(bw * 0.5 - 6.0, top_y + 1.0), 3.5, body)
+		"beeswax":
+			# gold body with a bright stripe and band
+			draw_rect(Rect2(player + Vector2(-bw * 0.5 + 2.0, top_y + 2.0), Vector2(3.0, bh - 4.0)), trim)
+			draw_line(player + Vector2(-bw * 0.5, top_y + bh * 0.5), player + Vector2(bw * 0.5, top_y + bh * 0.5), trim, 1.5)
+		"vigil":
+			# tall crimson candle with two gold bands
+			draw_rect(Rect2(player + Vector2(-bw * 0.5, top_y + 5.0), Vector2(bw, 3.0)), trim)
+			draw_rect(Rect2(player + Vector2(-bw * 0.5, top_y + bh - 7.0), Vector2(bw, 3.0)), trim)
+		"hollow":
+			# narrow grey candle with a dark hollow slot and pale outline
+			draw_rect(Rect2(player + Vector2(-1.5, top_y + 4.0), Vector2(3.0, bh - 8.0)), Color(0.05, 0.05, 0.08))
+			draw_rect(Rect2(player + Vector2(-bw * 0.5, top_y), Vector2(bw, bh)), trim, false, 1.0)
+		"blacklight":
+			# dark violet candle with a shimmering halo and sparkles
+			draw_circle(player + Vector2(0, top_y - 10.0), 22.0 + 3.0 * sin(flicker * 1.3), Color(outer.r, outer.g, outer.b, 0.18))
+			draw_circle(player + Vector2(-bw * 0.5 + 4.0, top_y + 8.0), 1.5, trim)
+			draw_circle(player + Vector2(bw * 0.5 - 4.0, top_y + 16.0), 1.5, trim)
+		_:
+			pass
+	draw_line(player + Vector2(0, top_y), player + Vector2(0, top_y - 6.0), look["wick"], 3.0)
+	var fscale := float(look["fscale"])
+	draw_circle(player + Vector2(0, top_y - 10.0), fh * 0.55 * fscale, outer)
+	draw_circle(player + Vector2(0, top_y - 12.0), fh * 0.32 * fscale, inner)
+
+
 func _draw_clutter(pos: Vector2, kind: String, bob: float) -> void:
 	match kind:
 		"bottle":
@@ -873,8 +934,10 @@ func _draw() -> void:
 		draw_arc(flare_pos, 20.0 + ft * FLARE_RADIUS * base_flare * stage_flare * up_flare_mult, 0.0, TAU, 64, Color(1.0, 0.85, 0.45, 0.7 * (1.0 - ft)), 5.0)
 
 	var breathe := 0.22 + 0.08 * sin(flicker)
-	draw_circle(player, 130.0 + 10.0 * sin(flicker * 0.7), Color(pal_glow.r, pal_glow.g, pal_glow.b, 0.06))
-	draw_circle(player, 90.0, Color(pal_glow.r, pal_glow.g, pal_glow.b, 0.08 + breathe * 0.2))
+	# Candle light takes the equipped candle's flame colour so each variant reads at a glance.
+	var glow_col: Color = _candle_look()["outer"]
+	draw_circle(player, 130.0 + 10.0 * sin(flicker * 0.7), Color(glow_col.r, glow_col.g, glow_col.b, 0.06))
+	draw_circle(player, 90.0, Color(glow_col.r, glow_col.g, glow_col.b, 0.08 + breathe * 0.2))
 
 	for w in wicks:
 		var p: Vector2 = w
@@ -972,33 +1035,34 @@ func _draw() -> void:
 			draw_circle(gp + Vector2(-5, -12 + bob), 2.5, Color(0.1, 0.05, 0.2))
 			draw_circle(gp + Vector2(5, -12 + bob), 2.5, Color(0.1, 0.05, 0.2))
 
-	draw_rect(Rect2(player + Vector2(-9, -6), Vector2(18, 26)), Color(0.96, 0.93, 0.85))
-	draw_line(player + Vector2(0, -6), player + Vector2(0, -12), Color(0.2, 0.15, 0.1), 3.0)
 	var fh := 14.0 + 3.0 * sin(flicker) + randf_range(-1.0, 1.0)
-	draw_circle(player + Vector2(0, -16), fh * 0.55, Color(1.0, 0.55, 0.12, 0.95))
-	draw_circle(player + Vector2(0, -18), fh * 0.32, Color(1.0, 0.92, 0.55, 0.98))
+	_draw_player(fh)
 	if not held_obj.is_empty():
 		_draw_clutter(player + Vector2(20, -26), str(held_obj["kind"]), 0.0)
 
 	var font := ThemeDB.fallback_font
+	# In-game HUD tints from the active level's palette; menu/shop/game over keep their own colours.
+	var ui_primary := pal_glow
+	var ui_secondary := pal_wick
+	var ui_dim := pal_border.lerp(Color(0.55, 0.57, 0.72), 0.5)
 	# Readout is against the base 100 so DEEP WAX visibly pushes it past 100%.
 	var pct := int(round(light))
-	draw_string(font, Vector2(48, 34), "WICK  %d%%" % pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.5))
-	draw_string(font, Vector2(560, 34), "ASH  %d" % meta_total, HORIZONTAL_ALIGNMENT_RIGHT, 100, 20, Color(0.95, 0.78, 0.4))
-	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
+	draw_string(font, Vector2(48, 34), "WICK  %d%%" % pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, ui_primary)
+	draw_string(font, Vector2(560, 34), "ASH  %d" % meta_total, HORIZONTAL_ALIGNMENT_RIGHT, 100, 20, Color(ui_primary.r, ui_primary.g, ui_primary.b, 0.92))
+	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, ui_secondary)
 	var shown_flare_cost := int(round(FLARE_COST * base_cost * up_cost_mult))
 	if float(power_timers["blaze"]) > 0.0:
 		shown_flare_cost = 0
-	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs %d%% wick)" % shown_flare_cost, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.6, 0.6, 0.75))
-	draw_string(font, Vector2(48, 506), "walk near clutter, click to grab, click again to fling", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.48, 0.48, 0.63))
+	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs %d%% wick)" % shown_flare_cost, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, ui_dim)
+	draw_string(font, Vector2(48, 506), "walk near clutter, click to grab, click again to fling", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(ui_dim.r, ui_dim.g, ui_dim.b, 0.8))
 	if caltrop_charges > 0:
-		draw_string(font, Vector2(560, 506), "CALTROPS x%d  [C] place" % caltrop_charges, HORIZONTAL_ALIGNMENT_RIGHT, 352, 15, Color(0.82, 0.8, 1.0))
+		draw_string(font, Vector2(560, 506), "CALTROPS x%d  [C] place" % caltrop_charges, HORIZONTAL_ALIGNMENT_RIGHT, 352, 15, ui_secondary)
 	var hud_parts: Array = []
 	for pk in ["haste", "blaze", "chill"]:
 		if float(power_timers[pk]) > 0.0:
 			hud_parts.append("%s %.1fs" % [POWERUP_NAMES[pk], float(power_timers[pk])])
 	if hud_parts.size() > 0:
-		draw_string(font, Vector2(560, 522), "   ".join(hud_parts), HORIZONTAL_ALIGNMENT_RIGHT, 352, 16, Color(1.0, 0.85, 0.55))
+		draw_string(font, Vector2(560, 522), "   ".join(hud_parts), HORIZONTAL_ALIGNMENT_RIGHT, 352, 16, ui_primary)
 
 	if state == "menu":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.82))
@@ -1085,20 +1149,20 @@ func _draw() -> void:
 
 	if state == "draft":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.78))
-		draw_string(font, Vector2(0, 120), "PICK A CARD", HORIZONTAL_ALIGNMENT_CENTER, 960, 40, Color(1.0, 0.85, 0.5))
+		draw_string(font, Vector2(0, 120), "PICK A CARD", HORIZONTAL_ALIGNMENT_CENTER, 960, 40, ui_primary)
 		for i in draft_cards.size():
 			var x := 130.0 + i * 240.0
 			var card_rect := Rect2(x, 170, 220, 220)
 			draw_rect(card_rect, Color(0.12, 0.11, 0.19, 0.96))
 			draw_rect(card_rect, Color(0.95, 0.78, 0.4, 0.9), false, 2.0)
 			var info := _card_info(str(draft_cards[i]))
-			draw_string(font, Vector2(x, 212), "[%d]" % (i + 1), HORIZONTAL_ALIGNMENT_CENTER, 220, 24, Color(0.95, 0.78, 0.4))
+			draw_string(font, Vector2(x, 212), "[%d]" % (i + 1), HORIZONTAL_ALIGNMENT_CENTER, 220, 24, ui_primary)
 			draw_string(font, Vector2(x, 258), str(info["name"]), HORIZONTAL_ALIGNMENT_CENTER, 220, 20, Color(1.0, 0.92, 0.75))
 			var ly := 310.0
 			for ln in str(info["desc"]).split("\n"):
 				draw_string(font, Vector2(x, ly), ln, HORIZONTAL_ALIGNMENT_CENTER, 220, 18, Color(0.82, 0.82, 0.92))
 				ly += 26.0
-		draw_string(font, Vector2(0, 430), "press 1, 2 or 3", HORIZONTAL_ALIGNMENT_CENTER, 960, 18, Color(0.65, 0.65, 0.8))
+		draw_string(font, Vector2(0, 430), "press 1, 2 or 3", HORIZONTAL_ALIGNMENT_CENTER, 960, 18, ui_dim)
 
 	if state == "over":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.72))
