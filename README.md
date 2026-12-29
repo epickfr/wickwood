@@ -11,6 +11,7 @@ Open the folder in Godot 4.8 or run Godot with `--path` pointed at this folder.
 ## Controls
 
 - WASD or arrow keys: move
+- SPACE: flare - burns 25% wick, clears nearby ghosts for 50 points each
 - R: restart after your flame goes out
 
 ## Files

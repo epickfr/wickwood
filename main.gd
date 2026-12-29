@@ -7,6 +7,9 @@ const WICK_DRAIN := 3.5
 const WICK_PICKUP := 28.0
 const PLAYER_SPEED := 230.0
 const PLAYER_RADIUS := 14.0
+const FLARE_COST := 25.0
+const FLARE_RADIUS := 125.0
+const FLARE_COOLDOWN := 0.8
 
 var rng := RandomNumberGenerator.new()
 var state := "playing"
@@ -21,6 +24,9 @@ var spawn_ghost_timer := 2.0
 var spawn_wick_timer := 1.0
 var ghost_speed := 95.0
 var restart_lock := 0.0
+var flare_timer := 0.0
+var flare_fx := 0.0
+var flare_pos := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -39,6 +45,9 @@ func _reset() -> void:
 	spawn_ghost_timer = 2.0
 	spawn_wick_timer = 1.0
 	ghost_speed = 95.0
+	flare_timer = 0.0
+	flare_fx = 0.0
+	flare_pos = Vector2.ZERO
 	for i in 3:
 		wicks.append(_random_arena_pos(40.0))
 	queue_redraw()
@@ -80,6 +89,21 @@ func _update_playing(delta: float) -> void:
 	player.y = clampf(player.y, ARENA.position.y + PLAYER_RADIUS, ARENA.end.y - PLAYER_RADIUS)
 
 	flicker += delta * 18.0
+
+	flare_timer = maxf(0.0, flare_timer - delta)
+	flare_fx = maxf(0.0, flare_fx - delta)
+	if Input.is_key_pressed(KEY_SPACE) and flare_timer <= 0.0 and light > FLARE_COST:
+		flare_timer = FLARE_COOLDOWN
+		flare_fx = 0.3
+		flare_pos = player
+		light -= FLARE_COST
+		var kept_ghosts: Array = []
+		for g in ghosts:
+			if g["pos"].distance_to(player) <= FLARE_RADIUS:
+				score += 50
+			else:
+				kept_ghosts.append(g)
+		ghosts = kept_ghosts
 
 	light = maxf(0.0, light - WICK_DRAIN * delta)
 	if light <= 0.0:
@@ -146,6 +170,10 @@ func _draw() -> void:
 		gy += 36.0
 	draw_rect(ARENA, Color(0.55, 0.5, 0.7, 0.8), false, 3.0)
 
+	if flare_fx > 0.0:
+		var ft := 1.0 - flare_fx / 0.3
+		draw_arc(flare_pos, 20.0 + ft * FLARE_RADIUS, 0.0, TAU, 64, Color(1.0, 0.85, 0.45, 0.7 * (1.0 - ft)), 5.0)
+
 	var breathe := 0.22 + 0.08 * sin(flicker)
 	draw_circle(player, 130.0 + 10.0 * sin(flicker * 0.7), Color(1.0, 0.72, 0.3, 0.06))
 	draw_circle(player, 90.0, Color(1.0, 0.72, 0.3, 0.08 + breathe * 0.2))
@@ -173,6 +201,7 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	draw_string(font, Vector2(48, 34), "WICK  %d%%" % int(round(light)), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.5))
 	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
+	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs 25%% wick)", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.6, 0.6, 0.75))
 
 	if state == "over":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.72))
