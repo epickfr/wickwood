@@ -39,6 +39,22 @@ const CHILL_MULT := 0.25
 const POWERUP_NAMES := {"haste": "HASTE", "blaze": "BLAZE", "chill": "CHILL"}
 const OBJECT_KINDS := ["bottle", "book", "chalice"]
 const POWERUP_KINDS := ["haste", "blaze", "chill"]
+# Mite: tiny clinger that latches on and drains wick until flared off
+const MITE_UNLOCK := 15.0
+const MITE_CHANCE := 0.28
+const MITE_SPEED_MULT := 1.15
+const MITE_DRAIN := 8.0
+const MITE_ORBIT_RADIUS := 17.0
+# Caltrops item: 3 charges per pickup, C drops a temporary patch
+const CALTROP_CHARGES_PER_PICKUP := 3
+const CALTROP_MAX_CHARGES := 9
+const CALTROP_RADIUS := 54.0
+const CALTROP_LIFETIME := 7.0
+const CALTROP_SLOW := 0.35
+const CALTROP_KILL_TIME := 0.8
+const CALTROP_ITEM_MIN_GAP := 16.0
+const CALTROP_ITEM_MAX_GAP := 26.0
+const CALTROP_ITEM_LIFETIME := 18.0
 
 const CARD_POOL := ["brighter", "deep", "quick", "steady", "cheap", "magnet", "hotash"]
 
@@ -99,6 +115,11 @@ var held_obj: Dictionary = {}
 var spawn_object_timer := 5.0
 var spawn_powerup_timer := 16.0
 var power_timers := {"haste": 0.0, "blaze": 0.0, "chill": 0.0}
+
+var caltrops: Array = []
+var caltrop_item: Dictionary = {}
+var caltrop_charges := 0
+var spawn_caltrop_timer := 14.0
 
 # Persistent meta progress (saved to SAVE_PATH)
 var meta_total := 0
@@ -210,6 +231,10 @@ func _reset() -> void:
 	spawn_object_timer = 5.0
 	spawn_powerup_timer = rng.randf_range(POWERUP_MIN_GAP, POWERUP_MAX_GAP)
 	power_timers = {"haste": 0.0, "blaze": 0.0, "chill": 0.0}
+	caltrops.clear()
+	caltrop_item = {}
+	caltrop_charges = 0
+	spawn_caltrop_timer = rng.randf_range(12.0, 20.0)
 	for i in 3:
 		wicks.append(_random_arena_pos(40.0))
 	for i in 2:
@@ -233,8 +258,25 @@ func _random_arena_pos_far(pad: float, min_dist_from_player: float) -> Vector2:
 	return pos
 
 
+func _in_caltrops(pos: Vector2) -> bool:
+	for c in caltrops:
+		if pos.distance_to(c["pos"]) <= CALTROP_RADIUS:
+			return true
+	return false
+
+
+func _place_caltrop() -> void:
+	if caltrop_charges <= 0 or caltrops.size() >= 6:
+		return
+	caltrop_charges -= 1
+	caltrops.append({"pos": player, "life": CALTROP_LIFETIME, "phase": rng.randf_range(0.0, TAU)})
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if state != "playing":
+		return
+	if event is InputEventKey and event.pressed and event.keycode == KEY_C:
+		_place_caltrop()
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var click_pos: Vector2 = event.position
@@ -477,6 +519,27 @@ func _update_playing(delta: float) -> void:
 			kept_powerups.append(pu)
 	powerups = kept_powerups
 
+	# Caltrops: temporary patches on the floor, plus the charge pickup that spawns.
+	var kept_caltrops: Array = []
+	for c in caltrops:
+		c["life"] = float(c["life"]) - delta
+		if float(c["life"]) > 0.0:
+			kept_caltrops.append(c)
+	caltrops = kept_caltrops
+	spawn_caltrop_timer -= delta
+	if spawn_caltrop_timer <= 0.0:
+		spawn_caltrop_timer = rng.randf_range(CALTROP_ITEM_MIN_GAP, CALTROP_ITEM_MAX_GAP)
+		if caltrop_item.is_empty():
+			caltrop_item = {"pos": _random_arena_pos_far(50.0, 90.0), "life": CALTROP_ITEM_LIFETIME, "phase": rng.randf_range(0.0, TAU)}
+	if not caltrop_item.is_empty():
+		caltrop_item["life"] = float(caltrop_item["life"]) - delta
+		if caltrop_item["pos"].distance_to(player) <= PLAYER_RADIUS + 18.0:
+			caltrop_charges = mini(CALTROP_MAX_CHARGES, caltrop_charges + CALTROP_CHARGES_PER_PICKUP)
+			_add_score(10)
+			caltrop_item = {}
+		elif float(caltrop_item["life"]) <= 0.0:
+			caltrop_item = {}
+
 	# Thrown clutter flies straight and shatters on the first enemy it touches.
 	var kept_proj: Array = []
 	for pr in projectiles:
@@ -509,27 +572,47 @@ func _update_playing(delta: float) -> void:
 				pos = Vector2(rng.randf_range(ARENA.position.x, ARENA.end.x), ARENA.position.y)
 			_:
 				pos = Vector2(rng.randf_range(ARENA.position.x, ARENA.end.x), ARENA.end.y)
-		var is_shade := elapsed >= SHADE_UNLOCK and rng.randf() < SHADE_CHANCE
-		if is_shade:
+		var spawn_kind := "ghost"
+		if elapsed >= SHADE_UNLOCK and rng.randf() < SHADE_CHANCE:
+			spawn_kind = "shade"
+		if elapsed >= MITE_UNLOCK and rng.randf() < MITE_CHANCE:
+			spawn_kind = "mite"
+		if spawn_kind == "shade":
 			ghosts.append({
 				"kind": "shade", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed,
 				"dash_cd": rng.randf_range(0.8, 1.6), "dash_left": 0.0, "dash_dir": Vector2.ZERO,
+			})
+		elif spawn_kind == "mite":
+			ghosts.append({
+				"kind": "mite", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed,
+				"attached": false, "orbit": 0.0, "caltrop_t": 0.0,
 			})
 		else:
 			ghosts.append({"kind": "ghost", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed})
 
 	var chill_mult := CHILL_MULT if float(power_timers["chill"]) > 0.0 else 1.0
+	var kept_enemies: Array = []
+	var mite_drain := 0.0
 	for g in ghosts:
+		if g["kind"] == "mite" and bool(g.get("attached", false)):
+			g["orbit"] = float(g.get("orbit", 0.0)) + delta * 2.5
+			g["phase"] = float(g["phase"]) + delta * 4.0
+			mite_drain += MITE_DRAIN
+			kept_enemies.append(g)
+			continue
+		var slow := chill_mult
+		if _in_caltrops(g["pos"]):
+			slow *= CALTROP_SLOW
 		var to_player: Vector2 = player - g["pos"]
 		var to_player_norm := to_player.normalized() if to_player.length() > 0.001 else Vector2.ZERO
 		if g["kind"] == "shade":
 			if float(g["dash_left"]) > 0.0:
-				g["pos"] = g["pos"] + g["dash_dir"] * float(g["speed"]) * SHADE_DASH_MULT * chill_mult * delta
+				g["pos"] = g["pos"] + g["dash_dir"] * float(g["speed"]) * SHADE_DASH_MULT * slow * delta
 				g["dash_left"] = float(g["dash_left"]) - delta
 				if float(g["dash_left"]) <= 0.0:
 					g["dash_cd"] = SHADE_DASH_CD
 			else:
-				g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * SHADE_CHASE_MULT * chill_mult * delta
+				g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * SHADE_CHASE_MULT * slow * delta
 				g["dash_cd"] = float(g["dash_cd"]) - delta
 				if float(g["dash_cd"]) <= 0.0:
 					g["dash_dir"] = to_player_norm
@@ -538,10 +621,38 @@ func _update_playing(delta: float) -> void:
 				clampf(g["pos"].x, ARENA.position.x, ARENA.end.x),
 				clampf(g["pos"].y, ARENA.position.y, ARENA.end.y)
 			)
+		elif g["kind"] == "mite":
+			g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * MITE_SPEED_MULT * slow * delta
+			g["pos"] = Vector2(
+				clampf(g["pos"].x, ARENA.position.x, ARENA.end.x),
+				clampf(g["pos"].y, ARENA.position.y, ARENA.end.y)
+			)
 		elif to_player.length() > 0.001:
-			g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * chill_mult * delta
+			g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * slow * delta
 		g["phase"] = float(g["phase"]) + delta * 4.0
+
+		if _in_caltrops(g["pos"]):
+			g["caltrop_t"] = float(g.get("caltrop_t", 0.0)) + delta
+			if float(g["caltrop_t"]) >= CALTROP_KILL_TIME:
+				_add_score(50)
+				continue
+		else:
+			g["caltrop_t"] = 0.0
+
 		if g["pos"].distance_to(player) < PLAYER_RADIUS + 12.0:
+			if g["kind"] == "mite":
+				g["attached"] = true
+				g["orbit"] = rng.randf_range(0.0, TAU)
+				kept_enemies.append(g)
+			else:
+				_end_game()
+				return
+			continue
+		kept_enemies.append(g)
+	ghosts = kept_enemies
+	if mite_drain > 0.0:
+		light = maxf(0.0, light - mite_drain * delta)
+		if light <= 0.0:
 			_end_game()
 			return
 
@@ -584,6 +695,21 @@ func _draw() -> void:
 		gy += 36.0
 	draw_rect(ARENA, Color(0.55, 0.5, 0.7, 0.8), false, 3.0)
 
+	# Caltrop patches sit on the floor under everything else and fade as they expire.
+	for c in caltrops:
+		var cp: Vector2 = c["pos"]
+		var c_life := clampf(float(c["life"]) / CALTROP_LIFETIME, 0.0, 1.0)
+		var c_fade := 0.3 + 0.7 * c_life
+		var c_phase := float(c["phase"])
+		draw_circle(cp, CALTROP_RADIUS, Color(0.55, 0.5, 0.62, 0.16 * c_fade))
+		draw_arc(cp, CALTROP_RADIUS, 0.0, TAU, 36, Color(0.8, 0.76, 0.95, 0.55 * c_fade), 2.0)
+		for si in 10:
+			var sang := float(si) * TAU / 10.0 + c_phase
+			var sr := CALTROP_RADIUS * (0.3 + 0.55 * fposmod(float(si) * 0.618 + c_phase, 1.0))
+			var sp := cp + Vector2(cos(sang), sin(sang)) * sr
+			draw_line(sp + Vector2(-4, 4), sp + Vector2(0, -5), Color(0.86, 0.84, 0.98, 0.85 * c_fade), 2.0)
+			draw_line(sp + Vector2(0, -5), sp + Vector2(4, 4), Color(0.86, 0.84, 0.98, 0.85 * c_fade), 2.0)
+
 	if flare_fx > 0.0:
 		var ft := 1.0 - flare_fx / 0.3
 		draw_arc(flare_pos, 20.0 + ft * FLARE_RADIUS * base_flare * up_flare_mult, 0.0, TAU, 64, Color(1.0, 0.85, 0.45, 0.7 * (1.0 - ft)), 5.0)
@@ -615,6 +741,21 @@ func _draw() -> void:
 		var life_frac := clampf(float(pu["life"]) / POWERUP_LIFETIME, 0.0, 1.0)
 		draw_line(pp + Vector2(-12, 22 + pfloat), pp + Vector2(-12 + 24.0 * life_frac, 22 + pfloat), Color(pcol.r, pcol.g, pcol.b, 0.85), 2.0)
 
+	if not caltrop_item.is_empty():
+		var cip: Vector2 = caltrop_item["pos"]
+		var cifloat := sin(flicker * 0.25 + float(caltrop_item["phase"])) * 2.0
+		var ci_life := clampf(float(caltrop_item["life"]) / CALTROP_ITEM_LIFETIME, 0.0, 1.0)
+		var ci_blink := 0.6 + 0.4 * sin(elapsed * 5.0 + float(caltrop_item["phase"]))
+		draw_circle(cip + Vector2(0, cifloat), 17.0, Color(0.72, 0.68, 0.95, 0.18))
+		draw_arc(cip + Vector2(0, cifloat), 15.0, 0.0, TAU, 20, Color(0.82, 0.8, 1.0, 0.75 * ci_blink), 2.0)
+		# three little spikes = three charges in the pickup
+		for si in 3:
+			var sang := -PI * 0.5 + float(si - 1) * 0.9
+			var tip := cip + Vector2(cos(sang), sin(sang)) * 8.0 + Vector2(0, cifloat)
+			draw_line(tip + Vector2(-4, 4), tip, Color(0.9, 0.88, 1.0, 0.95), 2.5)
+			draw_line(tip + Vector2(4, 4), tip, Color(0.9, 0.88, 1.0, 0.95), 2.5)
+		draw_line(cip + Vector2(-12, 24 + cifloat), cip + Vector2(-12 + 24.0 * ci_life, 24 + cifloat), Color(0.82, 0.8, 1.0, 0.85), 2.0)
+
 	for o in objects:
 		var op: Vector2 = o["pos"]
 		var obob := sin(elapsed * 2.0 + float(o["phase"])) * 1.5
@@ -628,6 +769,29 @@ func _draw() -> void:
 		draw_circle(prp, 8.0, Color(0.98, 0.9, 0.7, 0.98))
 
 	for g in ghosts:
+		if g["kind"] == "mite":
+			var mite_bob := sin(float(g["phase"])) * 1.5
+			if bool(g.get("attached", false)):
+				var mpos := player + Vector2(cos(float(g["orbit"])), sin(float(g["orbit"]))) * MITE_ORBIT_RADIUS
+				var mpulse := 0.5 + 0.5 * sin(flicker * 1.4)
+				draw_line(player, mpos, Color(0.72, 0.3, 0.85, 0.35 + 0.35 * mpulse), 2.0)
+				draw_circle(mpos, 5.0 + 2.0 * mpulse, Color(0.9, 0.4, 0.62, 0.22))
+				draw_circle(mpos, 4.6, Color(0.5, 0.2, 0.62, 0.95))
+				draw_circle(mpos + Vector2(-1.5, -1.0), 1.1, Color(1.0, 0.9, 0.6))
+				draw_circle(mpos + Vector2(1.5, -1.0), 1.1, Color(1.0, 0.9, 0.6))
+				for li in 4:
+					var la := float(li) * PI * 0.5 + sin(flicker * 1.2) * 0.3
+					draw_line(mpos, mpos + Vector2(cos(la), sin(la)) * 6.5, Color(0.42, 0.18, 0.5, 0.85), 1.5)
+			else:
+				var mp: Vector2 = g["pos"]
+				var mwig := sin(flicker * 0.9 + float(g["phase"])) * 0.4
+				for li in 4:
+					var la := float(li) * PI * 0.5 + PI * 0.25 + mwig
+					draw_line(mp, mp + Vector2(cos(la), sin(la)) * 8.0, Color(0.38, 0.16, 0.46, 0.9), 2.0)
+				draw_circle(mp + Vector2(0, mite_bob), 6.5, Color(0.48, 0.22, 0.6, 0.96))
+				draw_circle(mp + Vector2(-2.0, -1.5 + mite_bob), 1.5, Color(1.0, 0.88, 0.55))
+				draw_circle(mp + Vector2(2.0, -1.5 + mite_bob), 1.5, Color(1.0, 0.88, 0.55))
+			continue
 		var gp: Vector2 = g["pos"]
 		var bob := sin(float(g["phase"])) * 3.0
 		if g["kind"] == "shade":
@@ -668,6 +832,8 @@ func _draw() -> void:
 		shown_flare_cost = 0
 	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs %d%% wick)" % shown_flare_cost, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.6, 0.6, 0.75))
 	draw_string(font, Vector2(48, 506), "walk near clutter, click to grab, click again to fling", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.48, 0.48, 0.63))
+	if caltrop_charges > 0:
+		draw_string(font, Vector2(560, 506), "CALTROPS x%d  [C] place" % caltrop_charges, HORIZONTAL_ALIGNMENT_RIGHT, 352, 15, Color(0.82, 0.8, 1.0))
 	var hud_parts: Array = []
 	for pk in ["haste", "blaze", "chill"]:
 		if float(power_timers[pk]) > 0.0:
@@ -684,20 +850,26 @@ func _draw() -> void:
 		draw_circle(Vector2(480, 74), mfh * 0.34, Color(1.0, 0.92, 0.55, 0.98))
 		draw_string(font, Vector2(0, 190), "WICKWOOD", HORIZONTAL_ALIGNMENT_CENTER, 960, 64, Color(1.0, 0.85, 0.5))
 		draw_string(font, Vector2(0, 228), "a little candle in a haunted house", HORIZONTAL_ALIGNMENT_CENTER, 960, 20, Color(0.78, 0.74, 0.9))
-		draw_string(font, Vector2(0, 256), "candle: %s      ash: %d" % [str(_candle_by_id(candle_id)["name"]), meta_total], HORIZONTAL_ALIGNMENT_CENTER, 960, 17, Color(0.9, 0.72, 0.45))
+		draw_string(font, Vector2(0, 256), "candle: %s" % str(_candle_by_id(candle_id)["name"]), HORIZONTAL_ALIGNMENT_CENTER, 960, 17, Color(0.9, 0.72, 0.45))
+		# TOTAL ASH badge, top-right of the menu.
+		draw_rect(Rect2(744, 28, 184, 52), Color(0.12, 0.1, 0.16, 0.92))
+		draw_rect(Rect2(744, 28, 184, 52), Color(0.95, 0.78, 0.4, 0.75), false, 1.5)
+		draw_string(font, Vector2(744, 47), "TOTAL ASH", HORIZONTAL_ALIGNMENT_CENTER, 184, 13, Color(0.75, 0.68, 0.55))
+		draw_string(font, Vector2(744, 70), "%d" % meta_total, HORIZONTAL_ALIGNMENT_CENTER, 184, 22, Color(1.0, 0.85, 0.5))
 		var rows := [
 			["WASD / ARROWS", "move"],
 			["SPACE", "flare - burns wick, clears nearby ghosts"],
 			["MOUSE", "click clutter near you, click again to fling it"],
+			["C", "drop a caltrop patch - 3 charges per pickup"],
 			["1  2  3", "pick an upgrade card when the draft opens"],
 			["S", "shop - spend ash on candle variants"],
 			["R", "restart after your flame goes out"],
 		]
-		var ry := 292.0
+		var ry := 288.0
 		for row in rows:
-			draw_string(font, Vector2(250, ry), row[0], HORIZONTAL_ALIGNMENT_RIGHT, 200, 18, Color(1.0, 0.85, 0.55))
-			draw_string(font, Vector2(476, ry), row[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.85, 0.85, 0.95))
-			ry += 30.0
+			draw_string(font, Vector2(250, ry), row[0], HORIZONTAL_ALIGNMENT_RIGHT, 200, 17, Color(1.0, 0.85, 0.55))
+			draw_string(font, Vector2(476, ry), row[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.85, 0.85, 0.95))
+			ry += 27.0
 		var pulse := 0.65 + 0.35 * sin(flicker * 0.6)
 		draw_string(font, Vector2(0, 495), "press ENTER to light the candle   /   S to open the shop", HORIZONTAL_ALIGNMENT_CENTER, 960, 22, Color(1.0, 0.88, 0.55, pulse))
 
