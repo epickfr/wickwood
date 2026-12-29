@@ -1,0 +1,181 @@
+extends Node2D
+## Wickwood - a tiny top-down survival roguelike.
+## You are a candle in a haunted house. Stay lit, grab wicks, outrun the ghosts.
+
+const ARENA := Rect2(48, 48, 864, 444)
+const WICK_DRAIN := 3.5
+const WICK_PICKUP := 28.0
+const PLAYER_SPEED := 230.0
+const PLAYER_RADIUS := 14.0
+
+var rng := RandomNumberGenerator.new()
+var state := "playing"
+var elapsed := 0.0
+var score := 0
+var light := 100.0
+var player := Vector2(480, 270)
+var flicker := 0.0
+var ghosts: Array = []
+var wicks: Array = []
+var spawn_ghost_timer := 2.0
+var spawn_wick_timer := 1.0
+var ghost_speed := 95.0
+var restart_lock := 0.0
+
+
+func _ready() -> void:
+	rng.randomize()
+	_reset()
+
+
+func _reset() -> void:
+	state = "playing"
+	elapsed = 0.0
+	score = 0
+	light = 100.0
+	player = Vector2(480, 270)
+	ghosts.clear()
+	wicks.clear()
+	spawn_ghost_timer = 2.0
+	spawn_wick_timer = 1.0
+	ghost_speed = 95.0
+	for i in 3:
+		wicks.append(_random_arena_pos(40.0))
+	queue_redraw()
+
+
+func _random_arena_pos(pad: float) -> Vector2:
+	return Vector2(
+		rng.randf_range(ARENA.position.x + pad, ARENA.end.x - pad),
+		rng.randf_range(ARENA.position.y + pad, ARENA.end.y - pad)
+	)
+
+
+func _process(delta: float) -> void:
+	if state == "playing":
+		_update_playing(delta)
+	else:
+		restart_lock -= delta
+		if restart_lock <= 0.0 and Input.is_key_pressed(KEY_R):
+			_reset()
+	queue_redraw()
+
+
+func _update_playing(delta: float) -> void:
+	elapsed += delta
+
+	var dir := Vector2.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		dir.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		dir.x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		dir.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		dir.y += 1.0
+	if dir.length() > 0.0:
+		dir = dir.normalized()
+	player += dir * PLAYER_SPEED * delta
+	player.x = clampf(player.x, ARENA.position.x + PLAYER_RADIUS, ARENA.end.x - PLAYER_RADIUS)
+	player.y = clampf(player.y, ARENA.position.y + PLAYER_RADIUS, ARENA.end.y - PLAYER_RADIUS)
+
+	flicker += delta * 18.0
+
+	light = maxf(0.0, light - WICK_DRAIN * delta)
+	if light <= 0.0:
+		_end_game()
+		return
+
+	spawn_wick_timer -= delta
+	if spawn_wick_timer <= 0.0:
+		spawn_wick_timer = rng.randf_range(1.2, 2.2)
+		if wicks.size() < 6:
+			wicks.append(_random_arena_pos(40.0))
+	var kept_wicks: Array = []
+	for w in wicks:
+		if player.distance_to(w) < PLAYER_RADIUS + 10.0:
+			light = minf(100.0, light + WICK_PICKUP)
+			score += 25
+		else:
+			kept_wicks.append(w)
+	wicks = kept_wicks
+
+	spawn_ghost_timer -= delta
+	if spawn_ghost_timer <= 0.0:
+		spawn_ghost_timer = maxf(0.9, 2.6 - elapsed * 0.02)
+		ghost_speed = minf(190.0, 95.0 + elapsed * 1.1)
+		var pos := _random_arena_pos(0.0)
+		match rng.randi_range(0, 3):
+			0:
+				pos = Vector2(ARENA.position.x, rng.randf_range(ARENA.position.y, ARENA.end.y))
+			1:
+				pos = Vector2(ARENA.end.x, rng.randf_range(ARENA.position.y, ARENA.end.y))
+			2:
+				pos = Vector2(rng.randf_range(ARENA.position.x, ARENA.end.x), ARENA.position.y)
+			_:
+				pos = Vector2(rng.randf_range(ARENA.position.x, ARENA.end.x), ARENA.end.y)
+		ghosts.append({"pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed})
+
+	for g in ghosts:
+		var to_player: Vector2 = player - g["pos"]
+		if to_player.length() > 0.001:
+			g["pos"] = g["pos"] + to_player.normalized() * float(g["speed"]) * delta
+		g["phase"] = float(g["phase"]) + delta * 4.0
+		if g["pos"].distance_to(player) < PLAYER_RADIUS + 12.0:
+			_end_game()
+			return
+
+
+func _end_game() -> void:
+	state = "over"
+	restart_lock = 0.3
+	queue_redraw()
+
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, Vector2(960, 540)), Color("0b0b12"))
+
+	var grid_col := Color(0.22, 0.22, 0.32, 0.18)
+	var gx := ARENA.position.x
+	while gx <= ARENA.end.x:
+		draw_line(Vector2(gx, ARENA.position.y), Vector2(gx, ARENA.end.y), grid_col, 1.0)
+		gx += 36.0
+	var gy := ARENA.position.y
+	while gy <= ARENA.end.y:
+		draw_line(Vector2(ARENA.position.x, gy), Vector2(ARENA.end.x, gy), grid_col, 1.0)
+		gy += 36.0
+	draw_rect(ARENA, Color(0.55, 0.5, 0.7, 0.8), false, 3.0)
+
+	var breathe := 0.22 + 0.08 * sin(flicker)
+	draw_circle(player, 130.0 + 10.0 * sin(flicker * 0.7), Color(1.0, 0.72, 0.3, 0.06))
+	draw_circle(player, 90.0, Color(1.0, 0.72, 0.3, 0.08 + breathe * 0.2))
+
+	for w in wicks:
+		var p: Vector2 = w
+		var pulse := 2.0 * sin(elapsed * 5.0 + p.x * 0.05)
+		draw_circle(p, 7.0 + pulse * 0.4, Color(1.0, 0.85, 0.35, 0.95))
+		draw_line(p + Vector2(0, -6), p + Vector2(0, 6), Color(0.55, 0.95, 0.85, 0.9), 2.0)
+
+	for g in ghosts:
+		var gp: Vector2 = g["pos"]
+		var bob := sin(float(g["phase"])) * 3.0
+		draw_circle(gp + Vector2(0, bob), 17.0, Color(0.82, 0.88, 1.0, 0.85))
+		draw_circle(gp + Vector2(0, -14 + bob), 12.0, Color(0.82, 0.88, 1.0, 0.85))
+		draw_circle(gp + Vector2(-5, -12 + bob), 2.5, Color(0.1, 0.05, 0.2))
+		draw_circle(gp + Vector2(5, -12 + bob), 2.5, Color(0.1, 0.05, 0.2))
+
+	draw_rect(Rect2(player + Vector2(-9, -6), Vector2(18, 26)), Color(0.96, 0.93, 0.85))
+	draw_line(player + Vector2(0, -6), player + Vector2(0, -12), Color(0.2, 0.15, 0.1), 3.0)
+	var fh := 14.0 + 3.0 * sin(flicker) + randf_range(-1.0, 1.0)
+	draw_circle(player + Vector2(0, -16), fh * 0.55, Color(1.0, 0.55, 0.12, 0.95))
+	draw_circle(player + Vector2(0, -18), fh * 0.32, Color(1.0, 0.92, 0.55, 0.98))
+
+	var font := ThemeDB.fallback_font
+	draw_string(font, Vector2(48, 34), "WICK  %d%%" % int(round(light)), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.5))
+	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
+
+	if state == "over":
+		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.72))
+		draw_string(font, Vector2(0, 240), "YOUR FLAME WENT OUT", HORIZONTAL_ALIGNMENT_CENTER, 960, 44, Color(1.0, 0.8, 0.45))
+		draw_string(font, Vector2(0, 292), "score %d   survived %.1f s" % [score, elapsed], HORIZONTAL_ALIGNMENT_CENTER, 960, 24, Color(0.85, 0.85, 0.95))
+		draw_string(font, Vector2(0, 340), "press R to light it again", HORIZONTAL_ALIGNMENT_CENTER, 960, 22, Color(0.7, 0.7, 0.85))

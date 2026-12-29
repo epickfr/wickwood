@@ -1,0 +1,20 @@
+# Wickwood
+
+A tiny top-down survival roguelike made in Godot 4.
+
+You are a candle in a haunted house. Your flame drains on its own. Grab wicks to keep it lit, and don't let the ghosts touch you.
+
+## Run
+
+Open the folder in Godot 4.8 or run Godot with `--path` pointed at this folder.
+
+## Controls
+
+- WASD or arrow keys: move
+- R: restart after your flame goes out
+
+## Files
+
+- `project.godot` - Godot project config
+- `main.tscn` - the only scene
+- `main.gd` - all the game logic and drawing
