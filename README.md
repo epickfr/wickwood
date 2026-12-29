@@ -14,7 +14,9 @@ Open the folder in Godot 4.8 or run Godot with `--path` pointed at this folder.
 
 - ENTER (or SPACE) on the title screen: start a run
 - WASD or arrow keys: move
-- SPACE: flare - burns 25% wick, clears nearby ghosts for 50 points each
+- SPACE: flare - burns 25% wick, clears nearby ghosts for 50 points each (75 for shades)
+- MOUSE: walk near clutter (bottles, books, chalices), click it to pick it up, click again to fling it at your cursor. It shatters on a ghost or shade and kills it.
+- Rare powerups appear on the floor with a timer bar: HASTE (speed up 6s), BLAZE (free flares 6s), CHILL (ghosts slowed 4s). Pick them up by touching them.
 - Upgrade draft: first at 150 score, then the gap grows by 75 each time (150, 375, 675, 1050...). Pick one of three cards with 1, 2 or 3
 - R: restart after your flame goes out
 

@@ -20,6 +20,26 @@ const SHADE_WINDUP := 0.35
 const DRAFT_EVERY := 150
 const DRAFT_STEP := 75
 
+# Throwable clutter
+const OBJECT_REACH := 80.0
+const OBJECT_CLICK_RADIUS := 34.0
+const OBJECT_SPEED := 760.0
+const OBJECT_MAX := 4
+const OBJECT_HIT_RADIUS := 24.0
+# Rare temporary powerups
+const POWERUP_MAX := 2
+const POWERUP_LIFETIME := 14.0
+const POWERUP_MIN_GAP := 14.0
+const POWERUP_MAX_GAP := 22.0
+const HASTE_TIME := 6.0
+const HASTE_MULT := 1.5
+const BLAZE_TIME := 6.0
+const CHILL_TIME := 4.0
+const CHILL_MULT := 0.25
+const POWERUP_NAMES := {"haste": "HASTE", "blaze": "BLAZE", "chill": "CHILL"}
+const OBJECT_KINDS := ["bottle", "book", "chalice"]
+const POWERUP_KINDS := ["haste", "blaze", "chill"]
+
 const CARD_POOL := ["brighter", "deep", "quick", "steady", "cheap", "magnet", "hotash"]
 
 var rng := RandomNumberGenerator.new()
@@ -54,6 +74,14 @@ var draft_count := 0
 var draft_cards: Array = []
 var draft_lock := 0.0
 
+var objects: Array = []
+var projectiles: Array = []
+var powerups: Array = []
+var held_obj: Dictionary = {}
+var spawn_object_timer := 5.0
+var spawn_powerup_timer := 16.0
+var power_timers := {"haste": 0.0, "blaze": 0.0, "chill": 0.0}
+
 
 func _ready() -> void:
 	rng.randomize()
@@ -87,8 +115,17 @@ func _reset() -> void:
 	draft_count = 0
 	draft_cards.clear()
 	draft_lock = 0.0
+	objects.clear()
+	projectiles.clear()
+	powerups.clear()
+	held_obj = {}
+	spawn_object_timer = 5.0
+	spawn_powerup_timer = rng.randf_range(POWERUP_MIN_GAP, POWERUP_MAX_GAP)
+	power_timers = {"haste": 0.0, "blaze": 0.0, "chill": 0.0}
 	for i in 3:
 		wicks.append(_random_arena_pos(40.0))
+	for i in 2:
+		objects.append({"pos": _random_arena_pos_far(40.0, 70.0), "kind": OBJECT_KINDS[rng.randi_range(0, OBJECT_KINDS.size() - 1)], "phase": rng.randf_range(0.0, TAU)})
 	queue_redraw()
 
 
@@ -97,6 +134,43 @@ func _random_arena_pos(pad: float) -> Vector2:
 		rng.randf_range(ARENA.position.x + pad, ARENA.end.x - pad),
 		rng.randf_range(ARENA.position.y + pad, ARENA.end.y - pad)
 	)
+
+
+func _random_arena_pos_far(pad: float, min_dist_from_player: float) -> Vector2:
+	var pos := _random_arena_pos(pad)
+	for attempt in 8:
+		if pos.distance_to(player) >= min_dist_from_player:
+			break
+		pos = _random_arena_pos(pad)
+	return pos
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if state != "playing":
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var click_pos: Vector2 = event.position
+		if not held_obj.is_empty():
+			var dirv := click_pos - player
+			if dirv.length() < 1.0:
+				dirv = Vector2.RIGHT
+			dirv = dirv.normalized()
+			projectiles.append({"pos": player + dirv * 22.0, "vel": dirv * OBJECT_SPEED, "kind": held_obj["kind"]})
+			held_obj = {}
+			return
+		var best := -1
+		var best_d := OBJECT_CLICK_RADIUS
+		for i in objects.size():
+			var op: Vector2 = objects[i]["pos"]
+			if player.distance_to(op) > OBJECT_REACH:
+				continue
+			var d := op.distance_to(click_pos)
+			if d <= best_d:
+				best = i
+				best_d = d
+		if best >= 0:
+			held_obj = objects[best]
+			objects.remove_at(best)
 
 
 func _process(delta: float) -> void:
@@ -183,6 +257,8 @@ func _update_playing(delta: float) -> void:
 		return
 
 	elapsed += delta
+	for pk in power_timers.keys():
+		power_timers[pk] = maxf(0.0, float(power_timers[pk]) - delta)
 
 	var dir := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
@@ -195,11 +271,14 @@ func _update_playing(delta: float) -> void:
 		dir.y += 1.0
 	if dir.length() > 0.0:
 		dir = dir.normalized()
-	player += dir * PLAYER_SPEED * up_speed_mult * delta
+	var speed_mult := up_speed_mult * (HASTE_MULT if float(power_timers["haste"]) > 0.0 else 1.0)
+	player += dir * PLAYER_SPEED * speed_mult * delta
 	player.x = clampf(player.x, ARENA.position.x + PLAYER_RADIUS, ARENA.end.x - PLAYER_RADIUS)
 	player.y = clampf(player.y, ARENA.position.y + PLAYER_RADIUS, ARENA.end.y - PLAYER_RADIUS)
 
 	var flare_cost := FLARE_COST * up_cost_mult
+	if float(power_timers["blaze"]) > 0.0:
+		flare_cost = 0.0
 	flare_timer = maxf(0.0, flare_timer - delta)
 	flare_fx = maxf(0.0, flare_fx - delta)
 	if Input.is_key_pressed(KEY_SPACE) and flare_timer <= 0.0 and light > flare_cost:
@@ -234,6 +313,62 @@ func _update_playing(delta: float) -> void:
 			kept_wicks.append(w)
 	wicks = kept_wicks
 
+	# Throwable clutter spawns on the floor around the room.
+	spawn_object_timer -= delta
+	if spawn_object_timer <= 0.0:
+		spawn_object_timer = rng.randf_range(6.0, 11.0)
+		if objects.size() < OBJECT_MAX:
+			objects.append({
+				"pos": _random_arena_pos_far(40.0, 70.0),
+				"kind": OBJECT_KINDS[rng.randi_range(0, OBJECT_KINDS.size() - 1)],
+				"phase": rng.randf_range(0.0, TAU),
+			})
+
+	# Rare temporary powerups: spawn, tick lifetime, pick up on touch.
+	spawn_powerup_timer -= delta
+	if spawn_powerup_timer <= 0.0:
+		spawn_powerup_timer = rng.randf_range(POWERUP_MIN_GAP, POWERUP_MAX_GAP)
+		if powerups.size() < POWERUP_MAX:
+			powerups.append({
+				"pos": _random_arena_pos_far(60.0, 110.0),
+				"kind": POWERUP_KINDS[rng.randi_range(0, POWERUP_KINDS.size() - 1)],
+				"life": POWERUP_LIFETIME,
+				"phase": rng.randf_range(0.0, TAU),
+			})
+	var kept_powerups: Array = []
+	for pu in powerups:
+		pu["life"] = float(pu["life"]) - delta
+		if pu["pos"].distance_to(player) <= PLAYER_RADIUS + 16.0:
+			match str(pu["kind"]):
+				"haste":
+					power_timers["haste"] = HASTE_TIME
+				"blaze":
+					power_timers["blaze"] = BLAZE_TIME
+				"chill":
+					power_timers["chill"] = CHILL_TIME
+			score += 20
+		elif float(pu["life"]) > 0.0:
+			kept_powerups.append(pu)
+	powerups = kept_powerups
+
+	# Thrown clutter flies straight and shatters on the first enemy it touches.
+	var kept_proj: Array = []
+	for pr in projectiles:
+		pr["pos"] = pr["pos"] + pr["vel"] * delta
+		var hit := false
+		var kept_ghosts_hit: Array = []
+		for g in ghosts:
+			if not hit and pr["pos"].distance_to(g["pos"]) <= OBJECT_HIT_RADIUS:
+				hit = true
+				score += 50
+			else:
+				kept_ghosts_hit.append(g)
+		if hit:
+			ghosts = kept_ghosts_hit
+		elif ARENA.grow(16.0).has_point(pr["pos"]):
+			kept_proj.append(pr)
+	projectiles = kept_proj
+
 	spawn_ghost_timer -= delta
 	if spawn_ghost_timer <= 0.0:
 		spawn_ghost_timer = maxf(0.9, 2.6 - elapsed * 0.02)
@@ -257,17 +392,18 @@ func _update_playing(delta: float) -> void:
 		else:
 			ghosts.append({"kind": "ghost", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed})
 
+	var chill_mult := CHILL_MULT if float(power_timers["chill"]) > 0.0 else 1.0
 	for g in ghosts:
 		var to_player: Vector2 = player - g["pos"]
 		var to_player_norm := to_player.normalized() if to_player.length() > 0.001 else Vector2.ZERO
 		if g["kind"] == "shade":
 			if float(g["dash_left"]) > 0.0:
-				g["pos"] = g["pos"] + g["dash_dir"] * float(g["speed"]) * SHADE_DASH_MULT * delta
+				g["pos"] = g["pos"] + g["dash_dir"] * float(g["speed"]) * SHADE_DASH_MULT * chill_mult * delta
 				g["dash_left"] = float(g["dash_left"]) - delta
 				if float(g["dash_left"]) <= 0.0:
 					g["dash_cd"] = SHADE_DASH_CD
 			else:
-				g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * SHADE_CHASE_MULT * delta
+				g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * SHADE_CHASE_MULT * chill_mult * delta
 				g["dash_cd"] = float(g["dash_cd"]) - delta
 				if float(g["dash_cd"]) <= 0.0:
 					g["dash_dir"] = to_player_norm
@@ -277,7 +413,7 @@ func _update_playing(delta: float) -> void:
 				clampf(g["pos"].y, ARENA.position.y, ARENA.end.y)
 			)
 		elif to_player.length() > 0.001:
-			g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * delta
+			g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * chill_mult * delta
 		g["phase"] = float(g["phase"]) + delta * 4.0
 		if g["pos"].distance_to(player) < PLAYER_RADIUS + 12.0:
 			_end_game()
@@ -288,6 +424,21 @@ func _end_game() -> void:
 	state = "over"
 	restart_lock = 0.3
 	queue_redraw()
+
+
+func _draw_clutter(pos: Vector2, kind: String, bob: float) -> void:
+	match kind:
+		"bottle":
+			draw_rect(Rect2(pos + Vector2(-5, -8 + bob), Vector2(10, 18)), Color(0.45, 0.85, 0.6, 0.95))
+			draw_rect(Rect2(pos + Vector2(-2, -14 + bob), Vector2(4, 7)), Color(0.45, 0.85, 0.6, 0.95))
+			draw_rect(Rect2(pos + Vector2(-2, -17 + bob), Vector2(4, 4)), Color(0.85, 0.7, 0.4, 0.95))
+		"book":
+			draw_rect(Rect2(pos + Vector2(-9, -7 + bob), Vector2(18, 14)), Color(0.7, 0.4, 0.28, 0.95))
+			draw_line(pos + Vector2(-6, -7 + bob), pos + Vector2(-6, 7 + bob), Color(0.95, 0.85, 0.6, 0.8), 2.0)
+		_:
+			draw_circle(pos + Vector2(0, -2 + bob), 8.0, Color(0.95, 0.82, 0.4, 0.95))
+			draw_rect(Rect2(pos + Vector2(-2, 4 + bob), Vector2(4, 8)), Color(0.95, 0.82, 0.4, 0.95))
+			draw_line(pos + Vector2(-7, 13 + bob), pos + Vector2(7, 13 + bob), Color(0.95, 0.82, 0.4, 0.95), 3.0)
 
 
 func _draw() -> void:
@@ -318,6 +469,35 @@ func _draw() -> void:
 		draw_circle(p, 7.0 + pulse * 0.4, Color(1.0, 0.85, 0.35, 0.95))
 		draw_line(p + Vector2(0, -6), p + Vector2(0, 6), Color(0.55, 0.95, 0.85, 0.9), 2.0)
 
+	for pu in powerups:
+		var pp: Vector2 = pu["pos"]
+		var pphase := float(pu["phase"])
+		var pfloat := sin(flicker * 0.3 + pphase) * 2.0
+		var pk := str(pu["kind"])
+		var pcol := Color(0.95, 0.45, 0.75)
+		if pk == "blaze":
+			pcol = Color(1.0, 0.6, 0.2)
+		elif pk == "chill":
+			pcol = Color(0.45, 0.85, 1.0)
+		var blink := 0.55 + 0.45 * sin(elapsed * 6.0 + pphase)
+		draw_circle(pp + Vector2(0, pfloat), 16.0 + 2.0 * sin(elapsed * 4.0 + pphase), Color(pcol.r, pcol.g, pcol.b, 0.22))
+		draw_circle(pp + Vector2(0, pfloat), 9.0, Color(pcol.r, pcol.g, pcol.b, 0.95 * blink))
+		draw_arc(pp + Vector2(0, pfloat), 14.0, 0.0, TAU, 20, Color(pcol.r, pcol.g, pcol.b, 0.7), 2.0)
+		var life_frac := clampf(float(pu["life"]) / POWERUP_LIFETIME, 0.0, 1.0)
+		draw_line(pp + Vector2(-12, 22 + pfloat), pp + Vector2(-12 + 24.0 * life_frac, 22 + pfloat), Color(pcol.r, pcol.g, pcol.b, 0.85), 2.0)
+
+	for o in objects:
+		var op: Vector2 = o["pos"]
+		var obob := sin(elapsed * 2.0 + float(o["phase"])) * 1.5
+		if player.distance_to(op) <= OBJECT_REACH:
+			draw_arc(op + Vector2(0, obob), 21.0, 0.0, TAU, 20, Color(1.0, 0.9, 0.6, 0.55), 1.5)
+		_draw_clutter(op, str(o["kind"]), obob)
+
+	for pr in projectiles:
+		var prp: Vector2 = pr["pos"]
+		draw_line(prp, prp - pr["vel"].normalized() * 16.0, Color(1.0, 0.95, 0.8, 0.45), 4.0)
+		draw_circle(prp, 8.0, Color(0.98, 0.9, 0.7, 0.98))
+
 	for g in ghosts:
 		var gp: Vector2 = g["pos"]
 		var bob := sin(float(g["phase"])) * 3.0
@@ -346,6 +526,8 @@ func _draw() -> void:
 	var fh := 14.0 + 3.0 * sin(flicker) + randf_range(-1.0, 1.0)
 	draw_circle(player + Vector2(0, -16), fh * 0.55, Color(1.0, 0.55, 0.12, 0.95))
 	draw_circle(player + Vector2(0, -18), fh * 0.32, Color(1.0, 0.92, 0.55, 0.98))
+	if not held_obj.is_empty():
+		_draw_clutter(player + Vector2(20, -26), str(held_obj["kind"]), 0.0)
 
 	var font := ThemeDB.fallback_font
 	# Readout is against the base 100 so DEEP WAX visibly pushes it past 100%.
@@ -353,7 +535,16 @@ func _draw() -> void:
 	draw_string(font, Vector2(48, 34), "WICK  %d%%" % pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.5))
 	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
 	var shown_flare_cost := int(round(FLARE_COST * up_cost_mult))
+	if float(power_timers["blaze"]) > 0.0:
+		shown_flare_cost = 0
 	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs %d%% wick)" % shown_flare_cost, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.6, 0.6, 0.75))
+	draw_string(font, Vector2(48, 506), "walk near clutter, click to grab, click again to fling", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.48, 0.48, 0.63))
+	var hud_parts: Array = []
+	for pk in ["haste", "blaze", "chill"]:
+		if float(power_timers[pk]) > 0.0:
+			hud_parts.append("%s %.1fs" % [POWERUP_NAMES[pk], float(power_timers[pk])])
+	if hud_parts.size() > 0:
+		draw_string(font, Vector2(560, 522), "   ".join(hud_parts), HORIZONTAL_ALIGNMENT_RIGHT, 352, 16, Color(1.0, 0.85, 0.55))
 
 	if state == "menu":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.82))
@@ -367,6 +558,7 @@ func _draw() -> void:
 		var rows := [
 			["WASD / ARROWS", "move"],
 			["SPACE", "flare - burns wick, clears nearby ghosts"],
+			["MOUSE", "click clutter near you, click again to fling it"],
 			["1  2  3", "pick an upgrade card when the draft opens"],
 			["R", "restart after your flame goes out"],
 		]
