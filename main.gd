@@ -58,6 +58,7 @@ var draft_lock := 0.0
 func _ready() -> void:
 	rng.randomize()
 	_reset()
+	state = "menu"
 
 
 func _reset() -> void:
@@ -99,7 +100,11 @@ func _random_arena_pos(pad: float) -> Vector2:
 
 
 func _process(delta: float) -> void:
-	if state == "playing":
+	flicker += delta * 18.0
+	if state == "menu":
+		if Input.is_key_pressed(KEY_ENTER) or Input.is_key_pressed(KEY_KP_ENTER) or Input.is_key_pressed(KEY_SPACE):
+			_reset()
+	elif state == "playing":
 		_update_playing(delta)
 	elif state == "draft":
 		draft_lock -= delta
@@ -193,8 +198,6 @@ func _update_playing(delta: float) -> void:
 	player += dir * PLAYER_SPEED * up_speed_mult * delta
 	player.x = clampf(player.x, ARENA.position.x + PLAYER_RADIUS, ARENA.end.x - PLAYER_RADIUS)
 	player.y = clampf(player.y, ARENA.position.y + PLAYER_RADIUS, ARENA.end.y - PLAYER_RADIUS)
-
-	flicker += delta * 18.0
 
 	var flare_cost := FLARE_COST * up_cost_mult
 	flare_timer = maxf(0.0, flare_timer - delta)
@@ -351,6 +354,29 @@ func _draw() -> void:
 	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
 	var shown_flare_cost := int(round(FLARE_COST * up_cost_mult))
 	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs %d%% wick)" % shown_flare_cost, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.6, 0.6, 0.75))
+
+	if state == "menu":
+		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.82))
+		# A little candle mascot sitting above the title.
+		draw_rect(Rect2(462, 86, 36, 54), Color(0.96, 0.93, 0.85))
+		var mfh := 18.0 + 3.0 * sin(flicker * 0.5) + randf_range(-1.0, 1.0)
+		draw_circle(Vector2(480, 78), mfh * 0.6, Color(1.0, 0.55, 0.12, 0.95))
+		draw_circle(Vector2(480, 74), mfh * 0.34, Color(1.0, 0.92, 0.55, 0.98))
+		draw_string(font, Vector2(0, 190), "WICKWOOD", HORIZONTAL_ALIGNMENT_CENTER, 960, 64, Color(1.0, 0.85, 0.5))
+		draw_string(font, Vector2(0, 230), "a little candle in a haunted house", HORIZONTAL_ALIGNMENT_CENTER, 960, 20, Color(0.78, 0.74, 0.9))
+		var rows := [
+			["WASD / ARROWS", "move"],
+			["SPACE", "flare - burns wick, clears nearby ghosts"],
+			["1  2  3", "pick an upgrade card when the draft opens"],
+			["R", "restart after your flame goes out"],
+		]
+		var ry := 300.0
+		for row in rows:
+			draw_string(font, Vector2(250, ry), row[0], HORIZONTAL_ALIGNMENT_RIGHT, 200, 20, Color(1.0, 0.85, 0.55))
+			draw_string(font, Vector2(480, ry), row[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
+			ry += 34.0
+		var pulse := 0.65 + 0.35 * sin(flicker * 0.6)
+		draw_string(font, Vector2(0, 480), "press ENTER to light the candle", HORIZONTAL_ALIGNMENT_CENTER, 960, 24, Color(1.0, 0.88, 0.55, pulse))
 
 	if state == "draft":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.78))
