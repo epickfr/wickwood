@@ -19,6 +19,8 @@ Open the folder in Godot 4.8 or run Godot with `--path` pointed at this folder.
 - Rare powerups appear on the floor with a timer bar: HASTE (speed up 6s), BLAZE (free flares 6s), CHILL (ghosts slowed 4s). Pick them up by touching them.
 - Upgrade draft: first at 150 score, then the gap grows by 75 each time (150, 375, 675, 1050...). Pick one of three cards with 1, 2 or 3
 - R: restart after your flame goes out
+- M: go back to the main menu from the game over screen
+- S (main menu): open the shop. Every run's score is banked as ash (saved to disk in `user://wickwood_save.json`), spend it on 6 candle variants with different flare/drain/speed/score twists. Press 1-6 to buy or equip, ESC to go back
 
 ## Files
 

@@ -42,6 +42,24 @@ const POWERUP_KINDS := ["haste", "blaze", "chill"]
 
 const CARD_POOL := ["brighter", "deep", "quick", "steady", "cheap", "magnet", "hotash"]
 
+const SAVE_PATH := "user://wickwood_save.json"
+
+# Shop candle variants. Bought with ash banked from finished runs.
+const CANDLES := [
+	{"id": "ember", "name": "EMBER", "price": 0, "desc": "The classic. Nothing fancy.",
+		"drain": 1.0, "speed": 1.0, "flare": 1.0, "cost_mult": 1.0, "score": 1.0, "pickup": 1.0, "wick_bonus": 0.0, "cooldown": 1.0},
+	{"id": "tallow", "name": "TALLOW", "price": 600, "desc": "Slow burn: wick drains 20% slower, move 8% slower.",
+		"drain": 0.8, "speed": 0.92, "flare": 1.0, "cost_mult": 1.0, "score": 1.0, "pickup": 1.0, "wick_bonus": 0.0, "cooldown": 1.0},
+	{"id": "beeswax", "name": "BEESWAX", "price": 1400, "desc": "Bright & cheap: flare radius +25%, flare costs 15% less.",
+		"drain": 1.0, "speed": 1.0, "flare": 1.25, "cost_mult": 0.85, "score": 1.0, "pickup": 1.0, "wick_bonus": 0.0, "cooldown": 1.0},
+	{"id": "vigil", "name": "VIGIL", "price": 2600, "desc": "Greedy: all score +25%, but wick drains 10% faster.",
+		"drain": 1.1, "speed": 1.0, "flare": 1.0, "cost_mult": 1.0, "score": 1.25, "pickup": 1.0, "wick_bonus": 0.0, "cooldown": 1.0},
+	{"id": "hollow", "name": "HOLLOW", "price": 4200, "desc": "Fast hands: move +20%, pickup reach x1.7, flare costs 15% more.",
+		"drain": 1.0, "speed": 1.2, "flare": 1.0, "cost_mult": 1.15, "score": 1.0, "pickup": 1.7, "wick_bonus": 0.0, "cooldown": 1.0},
+	{"id": "blacklight", "name": "BLACKLIGHT", "price": 6500, "desc": "Endgame flame: flare +35%, cooldown 30% faster, drain 20% slower.",
+		"drain": 0.8, "speed": 1.0, "flare": 1.35, "cost_mult": 1.0, "score": 1.0, "pickup": 1.0, "wick_bonus": 0.0, "cooldown": 0.7},
+]
+
 var rng := RandomNumberGenerator.new()
 var state := "playing"
 var elapsed := 0.0
@@ -82,11 +100,80 @@ var spawn_object_timer := 5.0
 var spawn_powerup_timer := 16.0
 var power_timers := {"haste": 0.0, "blaze": 0.0, "chill": 0.0}
 
+# Persistent meta progress (saved to SAVE_PATH)
+var meta_total := 0
+var owned_candles: Array = ["ember"]
+var candle_id := "ember"
+var last_bank := 0
+var menu_lock := 0.0
+
+# Active candle variant multipliers, loaded from CANDLES in _apply_candle()
+var base_drain := 1.0
+var base_speed := 1.0
+var base_flare := 1.0
+var base_cost := 1.0
+var base_score := 1.0
+var base_pickup := 1.0
+var base_wick_bonus := 0.0
+var base_cooldown := 1.0
+
 
 func _ready() -> void:
 	rng.randomize()
+	_load_save()
 	_reset()
 	state = "menu"
+
+
+func _load_save() -> void:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var data = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(data) != TYPE_DICTIONARY:
+		return
+	meta_total = maxi(0, int(data.get("meta_total", 0)))
+	var saved_owned: Array = data.get("owned_candles", ["ember"])
+	owned_candles = ["ember"]
+	for cid in saved_owned:
+		if _candle_by_id(str(cid))["id"] == str(cid) and not owned_candles.has(str(cid)):
+			owned_candles.append(str(cid))
+	var saved_id := str(data.get("candle_id", "ember"))
+	candle_id = saved_id if owned_candles.has(saved_id) else "ember"
+
+
+func _save_game() -> void:
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify({"meta_total": meta_total, "owned_candles": owned_candles, "candle_id": candle_id}))
+	f.close()
+
+
+func _candle_by_id(id: String) -> Dictionary:
+	for c in CANDLES:
+		if c["id"] == id:
+			return c
+	return CANDLES[0]
+
+
+func _apply_candle() -> void:
+	var c := _candle_by_id(candle_id)
+	base_drain = float(c["drain"])
+	base_speed = float(c["speed"])
+	base_flare = float(c["flare"])
+	base_cost = float(c["cost_mult"])
+	base_score = float(c["score"])
+	base_pickup = float(c["pickup"])
+	base_wick_bonus = float(c["wick_bonus"])
+	base_cooldown = float(c["cooldown"])
+
+
+func _add_score(points: int) -> void:
+	score += int(round(points * base_score))
 
 
 func _reset() -> void:
@@ -111,6 +198,7 @@ func _reset() -> void:
 	up_pickup_mult = 1.0
 	up_wick_bonus = 0.0
 	up_cooldown_mult = 1.0
+	_apply_candle()
 	next_draft_score = DRAFT_EVERY
 	draft_count = 0
 	draft_cards.clear()
@@ -176,8 +264,24 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	flicker += delta * 18.0
 	if state == "menu":
-		if Input.is_key_pressed(KEY_ENTER) or Input.is_key_pressed(KEY_KP_ENTER) or Input.is_key_pressed(KEY_SPACE):
-			_reset()
+		menu_lock = maxf(0.0, menu_lock - delta)
+		if menu_lock <= 0.0:
+			if Input.is_key_pressed(KEY_S):
+				state = "shop"
+				menu_lock = 0.2
+			elif Input.is_key_pressed(KEY_ENTER) or Input.is_key_pressed(KEY_KP_ENTER) or Input.is_key_pressed(KEY_SPACE):
+				_reset()
+	elif state == "shop":
+		menu_lock = maxf(0.0, menu_lock - delta)
+		if Input.is_key_pressed(KEY_ESCAPE):
+			state = "menu"
+			menu_lock = 0.2
+		elif menu_lock <= 0.0:
+			for i in CANDLES.size():
+				if Input.is_key_pressed(KEY_1 + i):
+					_shop_pick(i)
+					menu_lock = 0.15
+					break
 	elif state == "playing":
 		_update_playing(delta)
 	elif state == "draft":
@@ -189,9 +293,31 @@ func _process(delta: float) -> void:
 					break
 	else:
 		restart_lock -= delta
-		if restart_lock <= 0.0 and Input.is_key_pressed(KEY_R):
-			_reset()
+		if restart_lock <= 0.0:
+			if Input.is_key_pressed(KEY_R):
+				_reset()
+			elif Input.is_key_pressed(KEY_M):
+				state = "menu"
+				menu_lock = 0.3
 	queue_redraw()
+
+
+func _shop_pick(index: int) -> void:
+	if index < 0 or index >= CANDLES.size():
+		return
+	var c: Dictionary = CANDLES[index]
+	var cid := str(c["id"])
+	if owned_candles.has(cid):
+		if candle_id != cid:
+			candle_id = cid
+			_save_game()
+		return
+	var price := int(c["price"])
+	if meta_total >= price:
+		meta_total -= price
+		owned_candles.append(cid)
+		candle_id = cid
+		_save_game()
 
 
 func _roll_cards() -> Array:
@@ -271,30 +397,30 @@ func _update_playing(delta: float) -> void:
 		dir.y += 1.0
 	if dir.length() > 0.0:
 		dir = dir.normalized()
-	var speed_mult := up_speed_mult * (HASTE_MULT if float(power_timers["haste"]) > 0.0 else 1.0)
+	var speed_mult := base_speed * up_speed_mult * (HASTE_MULT if float(power_timers["haste"]) > 0.0 else 1.0)
 	player += dir * PLAYER_SPEED * speed_mult * delta
 	player.x = clampf(player.x, ARENA.position.x + PLAYER_RADIUS, ARENA.end.x - PLAYER_RADIUS)
 	player.y = clampf(player.y, ARENA.position.y + PLAYER_RADIUS, ARENA.end.y - PLAYER_RADIUS)
 
-	var flare_cost := FLARE_COST * up_cost_mult
+	var flare_cost := FLARE_COST * base_cost * up_cost_mult
 	if float(power_timers["blaze"]) > 0.0:
 		flare_cost = 0.0
 	flare_timer = maxf(0.0, flare_timer - delta)
 	flare_fx = maxf(0.0, flare_fx - delta)
 	if Input.is_key_pressed(KEY_SPACE) and flare_timer <= 0.0 and light > flare_cost:
-		flare_timer = FLARE_COOLDOWN * up_cooldown_mult
+		flare_timer = FLARE_COOLDOWN * base_cooldown * up_cooldown_mult
 		flare_fx = 0.3
 		flare_pos = player
 		light -= flare_cost
 		var kept_ghosts: Array = []
 		for g in ghosts:
-			if g["pos"].distance_to(player) <= FLARE_RADIUS * up_flare_mult:
-				score += 75 if g["kind"] == "shade" else 50
+			if g["pos"].distance_to(player) <= FLARE_RADIUS * base_flare * up_flare_mult:
+				_add_score(75 if g["kind"] == "shade" else 50)
 			else:
 				kept_ghosts.append(g)
 		ghosts = kept_ghosts
 
-	light = maxf(0.0, light - WICK_DRAIN * up_drain_mult * delta)
+	light = maxf(0.0, light - WICK_DRAIN * base_drain * up_drain_mult * delta)
 	if light <= 0.0:
 		_end_game()
 		return
@@ -306,9 +432,9 @@ func _update_playing(delta: float) -> void:
 			wicks.append(_random_arena_pos(40.0))
 	var kept_wicks: Array = []
 	for w in wicks:
-		if player.distance_to(w) < PLAYER_RADIUS + 10.0 * up_pickup_mult:
-			light = minf(up_max_wick, light + WICK_PICKUP + up_wick_bonus)
-			score += 25
+		if player.distance_to(w) < PLAYER_RADIUS + 10.0 * base_pickup * up_pickup_mult:
+			light = minf(up_max_wick, light + WICK_PICKUP + base_wick_bonus + up_wick_bonus)
+			_add_score(25)
 		else:
 			kept_wicks.append(w)
 	wicks = kept_wicks
@@ -346,7 +472,7 @@ func _update_playing(delta: float) -> void:
 					power_timers["blaze"] = BLAZE_TIME
 				"chill":
 					power_timers["chill"] = CHILL_TIME
-			score += 20
+			_add_score(20)
 		elif float(pu["life"]) > 0.0:
 			kept_powerups.append(pu)
 	powerups = kept_powerups
@@ -360,7 +486,7 @@ func _update_playing(delta: float) -> void:
 		for g in ghosts:
 			if not hit and pr["pos"].distance_to(g["pos"]) <= OBJECT_HIT_RADIUS:
 				hit = true
-				score += 50
+				_add_score(50)
 			else:
 				kept_ghosts_hit.append(g)
 		if hit:
@@ -423,6 +549,9 @@ func _update_playing(delta: float) -> void:
 func _end_game() -> void:
 	state = "over"
 	restart_lock = 0.3
+	last_bank = score
+	meta_total += score
+	_save_game()
 	queue_redraw()
 
 
@@ -457,7 +586,7 @@ func _draw() -> void:
 
 	if flare_fx > 0.0:
 		var ft := 1.0 - flare_fx / 0.3
-		draw_arc(flare_pos, 20.0 + ft * FLARE_RADIUS * up_flare_mult, 0.0, TAU, 64, Color(1.0, 0.85, 0.45, 0.7 * (1.0 - ft)), 5.0)
+		draw_arc(flare_pos, 20.0 + ft * FLARE_RADIUS * base_flare * up_flare_mult, 0.0, TAU, 64, Color(1.0, 0.85, 0.45, 0.7 * (1.0 - ft)), 5.0)
 
 	var breathe := 0.22 + 0.08 * sin(flicker)
 	draw_circle(player, 130.0 + 10.0 * sin(flicker * 0.7), Color(1.0, 0.72, 0.3, 0.06))
@@ -534,7 +663,7 @@ func _draw() -> void:
 	var pct := int(round(light))
 	draw_string(font, Vector2(48, 34), "WICK  %d%%" % pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.5))
 	draw_string(font, Vector2(700, 34), "SCORE  %d   TIME  %.1f" % [score, elapsed], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
-	var shown_flare_cost := int(round(FLARE_COST * up_cost_mult))
+	var shown_flare_cost := int(round(FLARE_COST * base_cost * up_cost_mult))
 	if float(power_timers["blaze"]) > 0.0:
 		shown_flare_cost = 0
 	draw_string(font, Vector2(48, 522), "WASD move   SPACE flare (costs %d%% wick)" % shown_flare_cost, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.6, 0.6, 0.75))
@@ -554,21 +683,56 @@ func _draw() -> void:
 		draw_circle(Vector2(480, 78), mfh * 0.6, Color(1.0, 0.55, 0.12, 0.95))
 		draw_circle(Vector2(480, 74), mfh * 0.34, Color(1.0, 0.92, 0.55, 0.98))
 		draw_string(font, Vector2(0, 190), "WICKWOOD", HORIZONTAL_ALIGNMENT_CENTER, 960, 64, Color(1.0, 0.85, 0.5))
-		draw_string(font, Vector2(0, 230), "a little candle in a haunted house", HORIZONTAL_ALIGNMENT_CENTER, 960, 20, Color(0.78, 0.74, 0.9))
+		draw_string(font, Vector2(0, 228), "a little candle in a haunted house", HORIZONTAL_ALIGNMENT_CENTER, 960, 20, Color(0.78, 0.74, 0.9))
+		draw_string(font, Vector2(0, 256), "candle: %s      ash: %d" % [str(_candle_by_id(candle_id)["name"]), meta_total], HORIZONTAL_ALIGNMENT_CENTER, 960, 17, Color(0.9, 0.72, 0.45))
 		var rows := [
 			["WASD / ARROWS", "move"],
 			["SPACE", "flare - burns wick, clears nearby ghosts"],
 			["MOUSE", "click clutter near you, click again to fling it"],
 			["1  2  3", "pick an upgrade card when the draft opens"],
+			["S", "shop - spend ash on candle variants"],
 			["R", "restart after your flame goes out"],
 		]
-		var ry := 300.0
+		var ry := 292.0
 		for row in rows:
-			draw_string(font, Vector2(250, ry), row[0], HORIZONTAL_ALIGNMENT_RIGHT, 200, 20, Color(1.0, 0.85, 0.55))
-			draw_string(font, Vector2(480, ry), row[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.85, 0.95))
-			ry += 34.0
+			draw_string(font, Vector2(250, ry), row[0], HORIZONTAL_ALIGNMENT_RIGHT, 200, 18, Color(1.0, 0.85, 0.55))
+			draw_string(font, Vector2(476, ry), row[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.85, 0.85, 0.95))
+			ry += 30.0
 		var pulse := 0.65 + 0.35 * sin(flicker * 0.6)
-		draw_string(font, Vector2(0, 480), "press ENTER to light the candle", HORIZONTAL_ALIGNMENT_CENTER, 960, 24, Color(1.0, 0.88, 0.55, pulse))
+		draw_string(font, Vector2(0, 495), "press ENTER to light the candle   /   S to open the shop", HORIZONTAL_ALIGNMENT_CENTER, 960, 22, Color(1.0, 0.88, 0.55, pulse))
+
+	if state == "shop":
+		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.92))
+		draw_string(font, Vector2(0, 62), "SHOP - CANDLES", HORIZONTAL_ALIGNMENT_CENTER, 960, 40, Color(1.0, 0.85, 0.5))
+		draw_string(font, Vector2(700, 62), "ASH  %d" % meta_total, HORIZONTAL_ALIGNMENT_RIGHT, 212, 22, Color(0.95, 0.78, 0.4))
+		for i in CANDLES.size():
+			var c: Dictionary = CANDLES[i]
+			var cid := str(c["id"])
+			var owned := owned_candles.has(cid)
+			var equipped := candle_id == cid
+			var row_y := 104.0 + i * 62.0
+			var row_rect := Rect2(90, row_y, 780, 56)
+			if equipped:
+				draw_rect(row_rect, Color(0.22, 0.18, 0.12, 0.9))
+			else:
+				draw_rect(row_rect, Color(0.1, 0.09, 0.15, 0.9))
+			draw_rect(row_rect, Color(0.95, 0.78, 0.4, 0.9 if equipped else 0.35), false, 2.0 if equipped else 1.0)
+			var status := ""
+			var status_col := Color(1.0, 0.85, 0.5)
+			if equipped:
+				status = "EQUIPPED"
+				status_col = Color(0.55, 0.95, 0.7)
+			elif owned:
+				status = "OWNED - press %d" % (i + 1)
+			elif meta_total >= int(c["price"]):
+				status = "%d ash - press %d to buy" % [int(c["price"]), i + 1]
+			else:
+				status = "%d ash" % int(c["price"])
+				status_col = Color(0.6, 0.6, 0.72)
+			draw_string(font, Vector2(104, row_y + 24), "[%d] %s" % [i + 1, str(c["name"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.92, 0.75))
+			draw_string(font, Vector2(104, row_y + 45), str(c["desc"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.75, 0.75, 0.88))
+			draw_string(font, Vector2(520, row_y + 33), status, HORIZONTAL_ALIGNMENT_RIGHT, 336, 16, status_col)
+		draw_string(font, Vector2(0, 505), "press 1-%d to buy or equip      ESC to go back" % CANDLES.size(), HORIZONTAL_ALIGNMENT_CENTER, 960, 18, Color(0.65, 0.65, 0.8))
 
 	if state == "draft":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.78))
@@ -591,4 +755,5 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.72))
 		draw_string(font, Vector2(0, 240), "YOUR FLAME WENT OUT", HORIZONTAL_ALIGNMENT_CENTER, 960, 44, Color(1.0, 0.8, 0.45))
 		draw_string(font, Vector2(0, 292), "score %d   survived %.1f s" % [score, elapsed], HORIZONTAL_ALIGNMENT_CENTER, 960, 24, Color(0.85, 0.85, 0.95))
-		draw_string(font, Vector2(0, 340), "press R to light it again", HORIZONTAL_ALIGNMENT_CENTER, 960, 22, Color(0.7, 0.7, 0.85))
+		draw_string(font, Vector2(0, 330), "banked %d ash   -   total ash %d" % [last_bank, meta_total], HORIZONTAL_ALIGNMENT_CENTER, 960, 20, Color(0.95, 0.78, 0.4))
+		draw_string(font, Vector2(0, 384), "press R to light it again   /   M for main menu", HORIZONTAL_ALIGNMENT_CENTER, 960, 22, Color(0.7, 0.7, 0.85))
