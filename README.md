@@ -28,7 +28,10 @@ Open the folder in Godot 4.8 or run Godot with `--path` pointed at this folder.
 - Upgrade draft: first at 150 score, then the gap grows by 75 each time (150, 375, 675, 1050...). Pick one of three cards with 1, 2 or 3
 - R: restart after your flame goes out
 - M: go back to the main menu from the game over screen
-- S (main menu): open the shop. Every run's score is banked as ash (saved to disk in `user://wickwood_save.json`), spend it on 6 candle variants with different flare/drain/speed/score twists. Press 1-6 to buy or equip, ESC to go back
+- S (main menu): open the shop. Every run's score is banked as ash (saved to disk in `user://wickwood_save.json`). Two tabs (TAB or LEFT/RIGHT switches):
+  - CANDLES: 6 candle variants with different flare/drain/speed/score twists.
+  - LEVELS: 6 arena levels that repaint the whole room and bend a rule - DUSTY PARLOUR (free, classic), CANDLELIT CELLAR (800 ash, wick pickups +10), MOONLIT GARDEN (1600 ash, enemies 12% slower, drain 10% faster), EMBER ATTIC (3000 ash, enemies 15% faster, score +30%), FROZEN HALL (4500 ash, flare radius +25%, drain 15% faster), THE VOID (7000 ash, ghosts spawn 25% faster, score +50%).
+  - Press 1-6 to buy or equip the row in the active tab, ESC to go back.
 
 ## Files
 

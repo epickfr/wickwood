@@ -131,6 +131,50 @@ var spawn_caltrop_timer := 14.0
 
 var pending_spawns: Array = []
 
+# Shop levels: bought with ash, repaint the arena and change a rule.
+const STAGES := [
+	{"id": "parlour", "name": "DUSTY PARLOUR", "price": 0, "desc": "The house as you know it. No tricks.",
+		"bg": Color(0.043, 0.043, 0.071), "grid": Color(0.22, 0.22, 0.32, 0.18), "border": Color(0.55, 0.5, 0.7, 0.8),
+		"glow": Color(1.0, 0.72, 0.3), "wick": Color(0.55, 0.95, 0.85),
+		"drain": 1.0, "ghost_speed": 1.0, "score": 1.0, "wick_bonus": 0.0, "flare": 1.0, "spawn_rate": 1.0},
+	{"id": "cellar", "name": "CANDLELIT CELLAR", "price": 800, "desc": "Warm amber dark: wick pickups give +10 more.",
+		"bg": Color(0.08, 0.055, 0.03), "grid": Color(0.35, 0.25, 0.14, 0.2), "border": Color(0.85, 0.6, 0.3, 0.8),
+		"glow": Color(1.0, 0.62, 0.25), "wick": Color(0.95, 0.8, 0.4),
+		"drain": 1.0, "ghost_speed": 1.0, "score": 1.0, "wick_bonus": 10.0, "flare": 1.0, "spawn_rate": 1.0},
+	{"id": "garden", "name": "MOONLIT GARDEN", "price": 1600, "desc": "Cold green night: enemies 12% slower, wick drains 10% faster.",
+		"bg": Color(0.03, 0.07, 0.08), "grid": Color(0.16, 0.3, 0.34, 0.2), "border": Color(0.4, 0.75, 0.85, 0.8),
+		"glow": Color(0.55, 0.85, 1.0), "wick": Color(0.5, 0.95, 0.7),
+		"drain": 1.1, "ghost_speed": 0.88, "score": 1.0, "wick_bonus": 0.0, "flare": 1.0, "spawn_rate": 1.0},
+	{"id": "attic", "name": "EMBER ATTIC", "price": 3000, "desc": "Burning red: enemies 15% faster, all score +30%.",
+		"bg": Color(0.09, 0.03, 0.03), "grid": Color(0.35, 0.15, 0.13, 0.2), "border": Color(0.9, 0.4, 0.3, 0.8),
+		"glow": Color(1.0, 0.48, 0.22), "wick": Color(1.0, 0.7, 0.4),
+		"drain": 1.0, "ghost_speed": 1.15, "score": 1.3, "wick_bonus": 0.0, "flare": 1.0, "spawn_rate": 1.0},
+	{"id": "frozen", "name": "FROZEN HALL", "price": 4500, "desc": "Icy blue: flare radius +25%, wick drains 15% faster.",
+		"bg": Color(0.04, 0.06, 0.1), "grid": Color(0.3, 0.42, 0.55, 0.2), "border": Color(0.7, 0.88, 1.0, 0.85),
+		"glow": Color(0.7, 0.9, 1.0), "wick": Color(0.85, 0.97, 1.0),
+		"drain": 1.15, "ghost_speed": 1.0, "score": 1.0, "wick_bonus": 0.0, "flare": 1.25, "spawn_rate": 1.0},
+	{"id": "void", "name": "THE VOID", "price": 7000, "desc": "Violet black: ghosts spawn 25% faster, all score +50%.",
+		"bg": Color(0.01, 0.005, 0.02), "grid": Color(0.3, 0.12, 0.5, 0.22), "border": Color(0.7, 0.35, 1.0, 0.85),
+		"glow": Color(0.8, 0.45, 1.0), "wick": Color(0.9, 0.6, 1.0),
+		"drain": 1.0, "ghost_speed": 1.0, "score": 1.5, "wick_bonus": 0.0, "flare": 1.0, "spawn_rate": 1.25},
+]
+
+var owned_stages: Array = ["parlour"]
+var stage_id := "parlour"
+var shop_tab := 0
+# Active stage multipliers + palette, loaded in _apply_stage()
+var stage_drain := 1.0
+var stage_ghost_speed := 1.0
+var stage_score := 1.0
+var stage_wick_bonus := 0.0
+var stage_flare := 1.0
+var stage_spawn_rate := 1.0
+var pal_bg := Color(0.043, 0.043, 0.071)
+var pal_grid := Color(0.22, 0.22, 0.32, 0.18)
+var pal_border := Color(0.55, 0.5, 0.7, 0.8)
+var pal_glow := Color(1.0, 0.72, 0.3)
+var pal_wick := Color(0.55, 0.95, 0.85)
+
 # Persistent meta progress (saved to SAVE_PATH)
 var meta_total := 0
 var owned_candles: Array = ["ember"]
@@ -174,13 +218,20 @@ func _load_save() -> void:
 			owned_candles.append(str(cid))
 	var saved_id := str(data.get("candle_id", "ember"))
 	candle_id = saved_id if owned_candles.has(saved_id) else "ember"
+	var saved_stages: Array = data.get("owned_stages", ["parlour"])
+	owned_stages = ["parlour"]
+	for sid in saved_stages:
+		if _stage_by_id(str(sid))["id"] == str(sid) and not owned_stages.has(str(sid)):
+			owned_stages.append(str(sid))
+	var saved_stage_id := str(data.get("stage_id", "parlour"))
+	stage_id = saved_stage_id if owned_stages.has(saved_stage_id) else "parlour"
 
 
 func _save_game() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_string(JSON.stringify({"meta_total": meta_total, "owned_candles": owned_candles, "candle_id": candle_id}))
+	f.store_string(JSON.stringify({"meta_total": meta_total, "owned_candles": owned_candles, "candle_id": candle_id, "owned_stages": owned_stages, "stage_id": stage_id}))
 	f.close()
 
 
@@ -189,6 +240,28 @@ func _candle_by_id(id: String) -> Dictionary:
 		if c["id"] == id:
 			return c
 	return CANDLES[0]
+
+
+func _stage_by_id(id: String) -> Dictionary:
+	for s in STAGES:
+		if s["id"] == id:
+			return s
+	return STAGES[0]
+
+
+func _apply_stage() -> void:
+	var s := _stage_by_id(stage_id)
+	stage_drain = float(s["drain"])
+	stage_ghost_speed = float(s["ghost_speed"])
+	stage_score = float(s["score"])
+	stage_wick_bonus = float(s["wick_bonus"])
+	stage_flare = float(s["flare"])
+	stage_spawn_rate = float(s["spawn_rate"])
+	pal_bg = s["bg"]
+	pal_grid = s["grid"]
+	pal_border = s["border"]
+	pal_glow = s["glow"]
+	pal_wick = s["wick"]
 
 
 func _apply_candle() -> void:
@@ -204,7 +277,7 @@ func _apply_candle() -> void:
 
 
 func _add_score(points: int) -> void:
-	score += int(round(points * base_score))
+	score += int(round(points * base_score * stage_score))
 
 
 func _reset() -> void:
@@ -230,6 +303,7 @@ func _reset() -> void:
 	up_wick_bonus = 0.0
 	up_cooldown_mult = 1.0
 	_apply_candle()
+	_apply_stage()
 	next_draft_score = DRAFT_EVERY
 	draft_count = 0
 	draft_cards.clear()
@@ -329,10 +403,18 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_ESCAPE):
 			state = "menu"
 			menu_lock = 0.2
+		elif Input.is_key_pressed(KEY_TAB) or Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_LEFT):
+			if menu_lock <= 0.0:
+				shop_tab = 1 - shop_tab
+				menu_lock = 0.2
 		elif menu_lock <= 0.0:
-			for i in CANDLES.size():
+			var list: Array = CANDLES if shop_tab == 0 else STAGES
+			for i in list.size():
 				if Input.is_key_pressed(KEY_1 + i):
-					_shop_pick(i)
+					if shop_tab == 0:
+						_shop_pick(i)
+					else:
+						_shop_pick_stage(i)
 					menu_lock = 0.15
 					break
 	elif state == "playing":
@@ -370,6 +452,24 @@ func _shop_pick(index: int) -> void:
 		meta_total -= price
 		owned_candles.append(cid)
 		candle_id = cid
+		_save_game()
+
+
+func _shop_pick_stage(index: int) -> void:
+	if index < 0 or index >= STAGES.size():
+		return
+	var s: Dictionary = STAGES[index]
+	var sid := str(s["id"])
+	if owned_stages.has(sid):
+		if stage_id != sid:
+			stage_id = sid
+			_save_game()
+		return
+	var price := int(s["price"])
+	if meta_total >= price:
+		meta_total -= price
+		owned_stages.append(sid)
+		stage_id = sid
 		_save_game()
 
 
@@ -467,13 +567,13 @@ func _update_playing(delta: float) -> void:
 		light -= flare_cost
 		var kept_ghosts: Array = []
 		for g in ghosts:
-			if g["pos"].distance_to(player) <= FLARE_RADIUS * base_flare * up_flare_mult:
+			if g["pos"].distance_to(player) <= FLARE_RADIUS * base_flare * stage_flare * up_flare_mult:
 				_add_score(75 if g["kind"] == "shade" else 50)
 			else:
 				kept_ghosts.append(g)
 		ghosts = kept_ghosts
 
-	light = maxf(0.0, light - WICK_DRAIN * base_drain * up_drain_mult * delta)
+	light = maxf(0.0, light - WICK_DRAIN * base_drain * stage_drain * up_drain_mult * delta)
 	if light <= 0.0:
 		_end_game()
 		return
@@ -486,7 +586,7 @@ func _update_playing(delta: float) -> void:
 	var kept_wicks: Array = []
 	for w in wicks:
 		if player.distance_to(w) < PLAYER_RADIUS + 10.0 * base_pickup * up_pickup_mult:
-			light = minf(up_max_wick, light + WICK_PICKUP + base_wick_bonus + up_wick_bonus)
+			light = minf(up_max_wick, light + WICK_PICKUP + base_wick_bonus + stage_wick_bonus + up_wick_bonus)
 			_add_score(25)
 		else:
 			kept_wicks.append(w)
@@ -571,8 +671,8 @@ func _update_playing(delta: float) -> void:
 
 	spawn_ghost_timer -= delta
 	if spawn_ghost_timer <= 0.0:
-		spawn_ghost_timer = maxf(0.9, 2.6 - elapsed * 0.02)
-		ghost_speed = minf(190.0, 95.0 + elapsed * 1.1)
+		spawn_ghost_timer = maxf(0.9, 2.6 - elapsed * 0.02) / stage_spawn_rate
+		ghost_speed = minf(190.0, (95.0 + elapsed * 1.1) * stage_ghost_speed)
 		var pos := _random_arena_pos(0.0)
 		match rng.randi_range(0, 3):
 			0:
@@ -611,6 +711,8 @@ func _update_playing(delta: float) -> void:
 		if g["kind"] == "mite" and bool(g.get("attached", false)):
 			g["orbit"] = float(g.get("orbit", 0.0)) + delta * 2.5
 			g["phase"] = float(g["phase"]) + delta * 4.0
+			# Keep the stored position on the orbit so flare, clutter and caltrops see it where it is drawn.
+			g["pos"] = player + Vector2(cos(float(g["orbit"])), sin(float(g["orbit"]))) * MITE_ORBIT_RADIUS
 			mite_drain += MITE_DRAIN
 			kept_enemies.append(g)
 			continue
@@ -711,9 +813,9 @@ func _draw_clutter(pos: Vector2, kind: String, bob: float) -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, Vector2(960, 540)), Color("0b0b12"))
+	draw_rect(Rect2(Vector2.ZERO, Vector2(960, 540)), pal_bg)
 
-	var grid_col := Color(0.22, 0.22, 0.32, 0.18)
+	var grid_col := pal_grid
 	var gx := ARENA.position.x
 	while gx <= ARENA.end.x:
 		draw_line(Vector2(gx, ARENA.position.y), Vector2(gx, ARENA.end.y), grid_col, 1.0)
@@ -722,7 +824,7 @@ func _draw() -> void:
 	while gy <= ARENA.end.y:
 		draw_line(Vector2(ARENA.position.x, gy), Vector2(ARENA.end.x, gy), grid_col, 1.0)
 		gy += 36.0
-	draw_rect(ARENA, Color(0.55, 0.5, 0.7, 0.8), false, 3.0)
+	draw_rect(ARENA, pal_border, false, 3.0)
 
 	# Caltrop patches sit on the floor under everything else and fade as they expire.
 	for c in caltrops:
@@ -768,17 +870,17 @@ func _draw() -> void:
 
 	if flare_fx > 0.0:
 		var ft := 1.0 - flare_fx / 0.3
-		draw_arc(flare_pos, 20.0 + ft * FLARE_RADIUS * base_flare * up_flare_mult, 0.0, TAU, 64, Color(1.0, 0.85, 0.45, 0.7 * (1.0 - ft)), 5.0)
+		draw_arc(flare_pos, 20.0 + ft * FLARE_RADIUS * base_flare * stage_flare * up_flare_mult, 0.0, TAU, 64, Color(1.0, 0.85, 0.45, 0.7 * (1.0 - ft)), 5.0)
 
 	var breathe := 0.22 + 0.08 * sin(flicker)
-	draw_circle(player, 130.0 + 10.0 * sin(flicker * 0.7), Color(1.0, 0.72, 0.3, 0.06))
-	draw_circle(player, 90.0, Color(1.0, 0.72, 0.3, 0.08 + breathe * 0.2))
+	draw_circle(player, 130.0 + 10.0 * sin(flicker * 0.7), Color(pal_glow.r, pal_glow.g, pal_glow.b, 0.06))
+	draw_circle(player, 90.0, Color(pal_glow.r, pal_glow.g, pal_glow.b, 0.08 + breathe * 0.2))
 
 	for w in wicks:
 		var p: Vector2 = w
 		var pulse := 2.0 * sin(elapsed * 5.0 + p.x * 0.05)
 		draw_circle(p, 7.0 + pulse * 0.4, Color(1.0, 0.85, 0.35, 0.95))
-		draw_line(p + Vector2(0, -6), p + Vector2(0, 6), Color(0.55, 0.95, 0.85, 0.9), 2.0)
+		draw_line(p + Vector2(0, -6), p + Vector2(0, 6), Color(pal_wick.r, pal_wick.g, pal_wick.b, 0.9), 2.0)
 
 	for pu in powerups:
 		var pp: Vector2 = pu["pos"]
@@ -907,7 +1009,7 @@ func _draw() -> void:
 		draw_circle(Vector2(480, 74), mfh * 0.34, Color(1.0, 0.92, 0.55, 0.98))
 		draw_string(font, Vector2(0, 190), "WICKWOOD", HORIZONTAL_ALIGNMENT_CENTER, 960, 64, Color(1.0, 0.85, 0.5))
 		draw_string(font, Vector2(0, 228), "a little candle in a haunted house", HORIZONTAL_ALIGNMENT_CENTER, 960, 20, Color(0.78, 0.74, 0.9))
-		draw_string(font, Vector2(0, 256), "candle: %s" % str(_candle_by_id(candle_id)["name"]), HORIZONTAL_ALIGNMENT_CENTER, 960, 17, Color(0.9, 0.72, 0.45))
+		draw_string(font, Vector2(0, 256), "candle: %s      level: %s" % [str(_candle_by_id(candle_id)["name"]), str(_stage_by_id(stage_id)["name"])], HORIZONTAL_ALIGNMENT_CENTER, 960, 17, Color(0.9, 0.72, 0.45))
 		# TOTAL ASH badge, top-right of the menu.
 		draw_rect(Rect2(744, 28, 184, 52), Color(0.12, 0.1, 0.16, 0.92))
 		draw_rect(Rect2(744, 28, 184, 52), Color(0.95, 0.78, 0.4, 0.75), false, 1.5)
@@ -919,7 +1021,7 @@ func _draw() -> void:
 			["MOUSE", "click clutter near you, click again to fling it"],
 			["C", "drop a caltrop patch - 3 charges per pickup"],
 			["1  2  3", "pick an upgrade card when the draft opens"],
-			["S", "shop - spend ash on candle variants"],
+			["S", "shop - spend ash on candles and levels"],
 			["R", "restart after your flame goes out"],
 		]
 		var ry := 288.0
@@ -932,20 +1034,37 @@ func _draw() -> void:
 
 	if state == "shop":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.92))
-		draw_string(font, Vector2(0, 62), "SHOP - CANDLES", HORIZONTAL_ALIGNMENT_CENTER, 960, 40, Color(1.0, 0.85, 0.5))
-		draw_string(font, Vector2(700, 62), "ASH  %d" % meta_total, HORIZONTAL_ALIGNMENT_RIGHT, 212, 22, Color(0.95, 0.78, 0.4))
-		for i in CANDLES.size():
-			var c: Dictionary = CANDLES[i]
+		draw_string(font, Vector2(0, 44), "SHOP", HORIZONTAL_ALIGNMENT_CENTER, 960, 34, Color(1.0, 0.85, 0.5))
+		draw_string(font, Vector2(700, 44), "ASH  %d" % meta_total, HORIZONTAL_ALIGNMENT_RIGHT, 212, 22, Color(0.95, 0.78, 0.4))
+		var tab_col_0 := Color(1.0, 0.9, 0.6) if shop_tab == 0 else Color(0.5, 0.5, 0.62)
+		var tab_col_1 := Color(1.0, 0.9, 0.6) if shop_tab == 1 else Color(0.5, 0.5, 0.62)
+		draw_string(font, Vector2(250, 80), "CANDLES", HORIZONTAL_ALIGNMENT_CENTER, 200, 20, tab_col_0)
+		draw_string(font, Vector2(510, 80), "LEVELS", HORIZONTAL_ALIGNMENT_CENTER, 200, 20, tab_col_1)
+		if shop_tab == 0:
+			draw_line(Vector2(300, 87), Vector2(400, 87), tab_col_0, 2.0)
+		else:
+			draw_line(Vector2(560, 87), Vector2(660, 87), tab_col_1, 2.0)
+		draw_string(font, Vector2(40, 80), "TAB / arrows to switch", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.5, 0.5, 0.62))
+		var list: Array = CANDLES if shop_tab == 0 else STAGES
+		var owned_list: Array = owned_candles if shop_tab == 0 else owned_stages
+		var equipped_id: String = candle_id if shop_tab == 0 else stage_id
+		for i in list.size():
+			var c: Dictionary = list[i]
 			var cid := str(c["id"])
-			var owned := owned_candles.has(cid)
-			var equipped := candle_id == cid
-			var row_y := 104.0 + i * 62.0
-			var row_rect := Rect2(90, row_y, 780, 56)
+			var owned := owned_list.has(cid)
+			var equipped := equipped_id == cid
+			var row_y := 98.0 + i * 60.0
+			var row_rect := Rect2(90, row_y, 780, 54)
 			if equipped:
 				draw_rect(row_rect, Color(0.22, 0.18, 0.12, 0.9))
 			else:
 				draw_rect(row_rect, Color(0.1, 0.09, 0.15, 0.9))
 			draw_rect(row_rect, Color(0.95, 0.78, 0.4, 0.9 if equipped else 0.35), false, 2.0 if equipped else 1.0)
+			# Level rows show a palette swatch strip so the colour change reads before buying.
+			if shop_tab == 1:
+				draw_rect(Rect2(96, row_y + 7, 12, 40), c["bg"])
+				draw_rect(Rect2(96, row_y + 7, 12, 40), c["border"], false, 1.5)
+				draw_rect(Rect2(110, row_y + 7, 6, 40), c["glow"])
 			var status := ""
 			var status_col := Color(1.0, 0.85, 0.5)
 			if equipped:
@@ -958,10 +1077,11 @@ func _draw() -> void:
 			else:
 				status = "%d ash" % int(c["price"])
 				status_col = Color(0.6, 0.6, 0.72)
-			draw_string(font, Vector2(104, row_y + 24), "[%d] %s" % [i + 1, str(c["name"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.92, 0.75))
-			draw_string(font, Vector2(104, row_y + 45), str(c["desc"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.75, 0.75, 0.88))
-			draw_string(font, Vector2(520, row_y + 33), status, HORIZONTAL_ALIGNMENT_RIGHT, 336, 16, status_col)
-		draw_string(font, Vector2(0, 505), "press 1-%d to buy or equip      ESC to go back" % CANDLES.size(), HORIZONTAL_ALIGNMENT_CENTER, 960, 18, Color(0.65, 0.65, 0.8))
+			var text_x := 104.0 if shop_tab == 0 else 124.0
+			draw_string(font, Vector2(text_x, row_y + 23), "[%d] %s" % [i + 1, str(c["name"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.92, 0.75))
+			draw_string(font, Vector2(text_x, row_y + 44), str(c["desc"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.75, 0.75, 0.88))
+			draw_string(font, Vector2(520, row_y + 32), status, HORIZONTAL_ALIGNMENT_RIGHT, 336, 16, status_col)
+		draw_string(font, Vector2(0, 505), "press 1-%d to buy or equip      TAB switches tab      ESC to go back" % list.size(), HORIZONTAL_ALIGNMENT_CENTER, 960, 18, Color(0.65, 0.65, 0.8))
 
 	if state == "draft":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.78))
