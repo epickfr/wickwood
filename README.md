@@ -4,6 +4,8 @@ A tiny top-down survival roguelike made in Godot 4.
 
 You are a candle in a haunted house. Your flame drains on its own. Grab wicks to keep it lit, and don't let the ghosts touch you.
 
+After about 25 seconds, shades start spawning: they creep slowly, flash red as a windup, then lunge in a straight line before recovering. They're worth 75 in a flare instead of 50.
+
 ## Run
 
 Open the folder in Godot 4.8 or run Godot with `--path` pointed at this folder.

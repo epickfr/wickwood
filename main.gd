@@ -10,6 +10,13 @@ const PLAYER_RADIUS := 14.0
 const FLARE_COST := 25.0
 const FLARE_RADIUS := 125.0
 const FLARE_COOLDOWN := 0.8
+const SHADE_UNLOCK := 25.0
+const SHADE_CHANCE := 0.35
+const SHADE_CHASE_MULT := 0.5
+const SHADE_DASH_MULT := 2.6
+const SHADE_DASH_TIME := 0.3
+const SHADE_DASH_CD := 1.5
+const SHADE_WINDUP := 0.35
 const DRAFT_EVERY := 150
 const DRAFT_STEP := 75
 
@@ -200,7 +207,7 @@ func _update_playing(delta: float) -> void:
 		var kept_ghosts: Array = []
 		for g in ghosts:
 			if g["pos"].distance_to(player) <= FLARE_RADIUS * up_flare_mult:
-				score += 50
+				score += 75 if g["kind"] == "shade" else 50
 			else:
 				kept_ghosts.append(g)
 		ghosts = kept_ghosts
@@ -238,12 +245,36 @@ func _update_playing(delta: float) -> void:
 				pos = Vector2(rng.randf_range(ARENA.position.x, ARENA.end.x), ARENA.position.y)
 			_:
 				pos = Vector2(rng.randf_range(ARENA.position.x, ARENA.end.x), ARENA.end.y)
-		ghosts.append({"pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed})
+		var is_shade := elapsed >= SHADE_UNLOCK and rng.randf() < SHADE_CHANCE
+		if is_shade:
+			ghosts.append({
+				"kind": "shade", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed,
+				"dash_cd": rng.randf_range(0.8, 1.6), "dash_left": 0.0, "dash_dir": Vector2.ZERO,
+			})
+		else:
+			ghosts.append({"kind": "ghost", "pos": pos, "phase": rng.randf_range(0.0, TAU), "speed": ghost_speed})
 
 	for g in ghosts:
 		var to_player: Vector2 = player - g["pos"]
-		if to_player.length() > 0.001:
-			g["pos"] = g["pos"] + to_player.normalized() * float(g["speed"]) * delta
+		var to_player_norm := to_player.normalized() if to_player.length() > 0.001 else Vector2.ZERO
+		if g["kind"] == "shade":
+			if float(g["dash_left"]) > 0.0:
+				g["pos"] = g["pos"] + g["dash_dir"] * float(g["speed"]) * SHADE_DASH_MULT * delta
+				g["dash_left"] = float(g["dash_left"]) - delta
+				if float(g["dash_left"]) <= 0.0:
+					g["dash_cd"] = SHADE_DASH_CD
+			else:
+				g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * SHADE_CHASE_MULT * delta
+				g["dash_cd"] = float(g["dash_cd"]) - delta
+				if float(g["dash_cd"]) <= 0.0:
+					g["dash_dir"] = to_player_norm
+					g["dash_left"] = SHADE_DASH_TIME
+			g["pos"] = Vector2(
+				clampf(g["pos"].x, ARENA.position.x, ARENA.end.x),
+				clampf(g["pos"].y, ARENA.position.y, ARENA.end.y)
+			)
+		elif to_player.length() > 0.001:
+			g["pos"] = g["pos"] + to_player_norm * float(g["speed"]) * delta
 		g["phase"] = float(g["phase"]) + delta * 4.0
 		if g["pos"].distance_to(player) < PLAYER_RADIUS + 12.0:
 			_end_game()
@@ -287,10 +318,25 @@ func _draw() -> void:
 	for g in ghosts:
 		var gp: Vector2 = g["pos"]
 		var bob := sin(float(g["phase"])) * 3.0
-		draw_circle(gp + Vector2(0, bob), 17.0, Color(0.82, 0.88, 1.0, 0.85))
-		draw_circle(gp + Vector2(0, -14 + bob), 12.0, Color(0.82, 0.88, 1.0, 0.85))
-		draw_circle(gp + Vector2(-5, -12 + bob), 2.5, Color(0.1, 0.05, 0.2))
-		draw_circle(gp + Vector2(5, -12 + bob), 2.5, Color(0.1, 0.05, 0.2))
+		if g["kind"] == "shade":
+			var winding := float(g["dash_left"]) <= 0.0 and float(g["dash_cd"]) <= SHADE_WINDUP
+			var body_col := Color(0.78, 0.22, 0.36, 0.92)
+			var eye_col := Color(1.0, 0.85, 0.45)
+			if winding:
+				body_col = Color(1.0, 0.45, 0.45, 0.95 + 0.05 * sin(flicker * 6.0))
+			if float(g["dash_left"]) > 0.0:
+				draw_line(gp, gp - g["dash_dir"] * 36.0, Color(0.9, 0.3, 0.4, 0.55), 14.0)
+			if winding:
+				draw_arc(gp, 26.0, 0.0, TAU, 24, Color(1.0, 0.5, 0.45, 0.8), 2.0)
+			draw_circle(gp + Vector2(0, bob + 4), 15.0, body_col)
+			draw_circle(gp + Vector2(0, -16 + bob), 12.0, body_col)
+			draw_circle(gp + Vector2(-5, -16 + bob), 3.0, eye_col)
+			draw_circle(gp + Vector2(5, -16 + bob), 3.0, eye_col)
+		else:
+			draw_circle(gp + Vector2(0, bob), 17.0, Color(0.82, 0.88, 1.0, 0.85))
+			draw_circle(gp + Vector2(0, -14 + bob), 12.0, Color(0.82, 0.88, 1.0, 0.85))
+			draw_circle(gp + Vector2(-5, -12 + bob), 2.5, Color(0.1, 0.05, 0.2))
+			draw_circle(gp + Vector2(5, -12 + bob), 2.5, Color(0.1, 0.05, 0.2))
 
 	draw_rect(Rect2(player + Vector2(-9, -6), Vector2(18, 26)), Color(0.96, 0.93, 0.85))
 	draw_line(player + Vector2(0, -6), player + Vector2(0, -12), Color(0.2, 0.15, 0.1), 3.0)
