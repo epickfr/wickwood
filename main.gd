@@ -175,9 +175,14 @@ const CANDLE_LOOKS := {
 		"outer": Color(0.65, 0.25, 1.0, 0.95), "inner": Color(0.95, 0.6, 1.0, 0.98), "wick": Color(0.5, 0.35, 0.9), "fscale": 1.05},
 }
 
+# Rebirth: burn everything for a permanent ash multiplier, cost doubles each time.
+const REBIRTH_BASE_COST := 10000
+const REBIRTH_ASH_STEP := 0.25
+
 var owned_stages: Array = ["parlour"]
 var stage_id := "parlour"
 var shop_tab := 0
+var rebirths := 0
 # Active stage multipliers + palette, loaded in _apply_stage()
 var stage_drain := 1.0
 var stage_ghost_speed := 1.0
@@ -241,13 +246,14 @@ func _load_save() -> void:
 			owned_stages.append(str(sid))
 	var saved_stage_id := str(data.get("stage_id", "parlour"))
 	stage_id = saved_stage_id if owned_stages.has(saved_stage_id) else "parlour"
+	rebirths = maxi(0, int(data.get("rebirths", 0)))
 
 
 func _save_game() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_string(JSON.stringify({"meta_total": meta_total, "owned_candles": owned_candles, "candle_id": candle_id, "owned_stages": owned_stages, "stage_id": stage_id}))
+	f.store_string(JSON.stringify({"meta_total": meta_total, "owned_candles": owned_candles, "candle_id": candle_id, "owned_stages": owned_stages, "stage_id": stage_id, "rebirths": rebirths}))
 	f.close()
 
 
@@ -294,6 +300,26 @@ func _apply_candle() -> void:
 
 func _add_score(points: int) -> void:
 	score += int(round(points * base_score * stage_score))
+
+
+func _ash_mult() -> float:
+	return 1.0 + REBIRTH_ASH_STEP * rebirths
+
+
+func _rebirth_cost() -> int:
+	return REBIRTH_BASE_COST * int(pow(2.0, rebirths))
+
+
+func _do_rebirth() -> void:
+	if meta_total < _rebirth_cost():
+		return
+	meta_total = 0
+	owned_candles = ["ember"]
+	candle_id = "ember"
+	owned_stages = ["parlour"]
+	stage_id = "parlour"
+	rebirths += 1
+	_save_game()
 
 
 func _reset() -> void:
@@ -421,18 +447,23 @@ func _process(delta: float) -> void:
 			menu_lock = 0.2
 		elif Input.is_key_pressed(KEY_TAB) or Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_LEFT):
 			if menu_lock <= 0.0:
-				shop_tab = 1 - shop_tab
+				shop_tab = (shop_tab + 1) % 3
 				menu_lock = 0.2
 		elif menu_lock <= 0.0:
-			var list: Array = CANDLES if shop_tab == 0 else STAGES
-			for i in list.size():
-				if Input.is_key_pressed(KEY_1 + i):
-					if shop_tab == 0:
-						_shop_pick(i)
-					else:
-						_shop_pick_stage(i)
-					menu_lock = 0.15
-					break
+			if shop_tab == 2:
+				if Input.is_key_pressed(KEY_1):
+					_do_rebirth()
+					menu_lock = 0.2
+			else:
+				var list: Array = CANDLES if shop_tab == 0 else STAGES
+				for i in list.size():
+					if Input.is_key_pressed(KEY_1 + i):
+						if shop_tab == 0:
+							_shop_pick(i)
+						else:
+							_shop_pick_stage(i)
+						menu_lock = 0.15
+						break
 	elif state == "playing":
 		_update_playing(delta)
 	elif state == "draft":
@@ -807,8 +838,8 @@ func _spawn_enemy(pos: Vector2, kind: String, speed: float) -> void:
 func _end_game() -> void:
 	state = "over"
 	restart_lock = 0.3
-	last_bank = score
-	meta_total += score
+	last_bank = int(round(score * _ash_mult()))
+	meta_total += last_bank
 	_save_game()
 	queue_redraw()
 
@@ -1073,11 +1104,15 @@ func _draw() -> void:
 		draw_circle(Vector2(480, 74), mfh * 0.34, Color(1.0, 0.92, 0.55, 0.98))
 		draw_string(font, Vector2(0, 190), "WICKWOOD", HORIZONTAL_ALIGNMENT_CENTER, 960, 64, Color(1.0, 0.85, 0.5))
 		draw_string(font, Vector2(0, 228), "a little candle in a haunted house", HORIZONTAL_ALIGNMENT_CENTER, 960, 20, Color(0.78, 0.74, 0.9))
-		draw_string(font, Vector2(0, 256), "candle: %s      level: %s" % [str(_candle_by_id(candle_id)["name"]), str(_stage_by_id(stage_id)["name"])], HORIZONTAL_ALIGNMENT_CENTER, 960, 17, Color(0.9, 0.72, 0.45))
-		# TOTAL ASH badge, top-right of the menu.
+		var menu_line := "candle: %s      level: %s" % [str(_candle_by_id(candle_id)["name"]), str(_stage_by_id(stage_id)["name"])]
+		if rebirths > 0:
+			menu_line += "      rebirths: %d  (ash x%.2f)" % [rebirths, _ash_mult()]
+		draw_string(font, Vector2(0, 256), menu_line, HORIZONTAL_ALIGNMENT_CENTER, 960, 17, Color(0.9, 0.72, 0.45))
+		# TOTAL ASH badge, top-right of the menu. Shows the rebirth multiplier once you have one.
 		draw_rect(Rect2(744, 28, 184, 52), Color(0.12, 0.1, 0.16, 0.92))
 		draw_rect(Rect2(744, 28, 184, 52), Color(0.95, 0.78, 0.4, 0.75), false, 1.5)
-		draw_string(font, Vector2(744, 47), "TOTAL ASH", HORIZONTAL_ALIGNMENT_CENTER, 184, 13, Color(0.75, 0.68, 0.55))
+		var badge_label := "TOTAL ASH" if rebirths <= 0 else "TOTAL ASH  x%.2f" % _ash_mult()
+		draw_string(font, Vector2(744, 47), badge_label, HORIZONTAL_ALIGNMENT_CENTER, 184, 13, Color(0.75, 0.68, 0.55))
 		draw_string(font, Vector2(744, 70), "%d" % meta_total, HORIZONTAL_ALIGNMENT_CENTER, 184, 22, Color(1.0, 0.85, 0.5))
 		var rows := [
 			["WASD / ARROWS", "move"],
@@ -1098,54 +1133,84 @@ func _draw() -> void:
 
 	if state == "shop":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.92))
-		draw_string(font, Vector2(0, 44), "SHOP", HORIZONTAL_ALIGNMENT_CENTER, 960, 34, Color(1.0, 0.85, 0.5))
-		draw_string(font, Vector2(700, 44), "ASH  %d" % meta_total, HORIZONTAL_ALIGNMENT_RIGHT, 212, 22, Color(0.95, 0.78, 0.4))
+		draw_string(font, Vector2(0, 46), "SHOP", HORIZONTAL_ALIGNMENT_CENTER, 960, 34, Color(1.0, 0.85, 0.5))
+		draw_string(font, Vector2(40, 44), "ASH  %d" % meta_total, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.95, 0.78, 0.4))
 		var tab_col_0 := Color(1.0, 0.9, 0.6) if shop_tab == 0 else Color(0.5, 0.5, 0.62)
 		var tab_col_1 := Color(1.0, 0.9, 0.6) if shop_tab == 1 else Color(0.5, 0.5, 0.62)
-		draw_string(font, Vector2(250, 80), "CANDLES", HORIZONTAL_ALIGNMENT_CENTER, 200, 20, tab_col_0)
-		draw_string(font, Vector2(510, 80), "LEVELS", HORIZONTAL_ALIGNMENT_CENTER, 200, 20, tab_col_1)
+		var tab_col_2 := Color(1.0, 0.9, 0.6) if shop_tab == 2 else Color(0.5, 0.5, 0.62)
+		draw_string(font, Vector2(145, 80), "CANDLES", HORIZONTAL_ALIGNMENT_CENTER, 170, 19, tab_col_0)
+		draw_string(font, Vector2(395, 80), "LEVELS", HORIZONTAL_ALIGNMENT_CENTER, 170, 19, tab_col_1)
+		draw_string(font, Vector2(645, 80), "REBIRTH", HORIZONTAL_ALIGNMENT_CENTER, 170, 19, tab_col_2)
 		if shop_tab == 0:
-			draw_line(Vector2(300, 87), Vector2(400, 87), tab_col_0, 2.0)
+			draw_line(Vector2(180, 87), Vector2(280, 87), tab_col_0, 2.0)
+		elif shop_tab == 1:
+			draw_line(Vector2(430, 87), Vector2(530, 87), tab_col_1, 2.0)
 		else:
-			draw_line(Vector2(560, 87), Vector2(660, 87), tab_col_1, 2.0)
-		draw_string(font, Vector2(40, 80), "TAB / arrows to switch", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.5, 0.5, 0.62))
-		var list: Array = CANDLES if shop_tab == 0 else STAGES
-		var owned_list: Array = owned_candles if shop_tab == 0 else owned_stages
-		var equipped_id: String = candle_id if shop_tab == 0 else stage_id
-		for i in list.size():
-			var c: Dictionary = list[i]
-			var cid := str(c["id"])
-			var owned := owned_list.has(cid)
-			var equipped := equipped_id == cid
-			var row_y := 98.0 + i * 60.0
-			var row_rect := Rect2(90, row_y, 780, 54)
-			if equipped:
-				draw_rect(row_rect, Color(0.22, 0.18, 0.12, 0.9))
+			draw_line(Vector2(680, 87), Vector2(780, 87), tab_col_2, 2.0)
+		draw_string(font, Vector2(700, 44), "TAB / arrows to switch", HORIZONTAL_ALIGNMENT_RIGHT, 212, 13, Color(0.5, 0.5, 0.62))
+		if shop_tab == 2:
+			# Rebirth panel: one big button, the price, and what gets wiped / kept.
+			var rcost := _rebirth_cost()
+			var rmult := _ash_mult()
+			var next_mult := 1.0 + REBIRTH_ASH_STEP * (rebirths + 1)
+			var rready := meta_total >= rcost
+			var rpanel := Rect2(110, 104, 740, 344)
+			draw_rect(rpanel, Color(0.12, 0.06, 0.08, 0.92))
+			draw_rect(rpanel, Color(1.0, 0.45, 0.35, 0.85 if rready else 0.4), false, 2.0 if rready else 1.0)
+			draw_string(font, Vector2(110, 148), "REBIRTH  #%d" % rebirths, HORIZONTAL_ALIGNMENT_CENTER, 740, 30, Color(1.0, 0.55, 0.42))
+			draw_string(font, Vector2(110, 188), "current ash bonus from runs:  x%.2f" % rmult, HORIZONTAL_ALIGNMENT_CENTER, 740, 20, Color(1.0, 0.85, 0.55))
+			draw_string(font, Vector2(110, 220), "burning it all gives you x%.2f ash from then on" % next_mult, HORIZONTAL_ALIGNMENT_CENTER, 740, 18, Color(0.8, 0.78, 0.9))
+			draw_string(font, Vector2(110, 274), "cost:  %d ash" % rcost, HORIZONTAL_ALIGNMENT_CENTER, 740, 28, Color(1.0, 0.9, 0.6))
+			draw_string(font, Vector2(110, 306), "resets: ash, candles, levels and what's equipped (back to EMBER / DUSTY PARLOUR)", HORIZONTAL_ALIGNMENT_CENTER, 740, 15, Color(0.78, 0.62, 0.62))
+			draw_string(font, Vector2(110, 330), "keeps: your ash multiplier, and each rebirth costs twice as much as the last", HORIZONTAL_ALIGNMENT_CENTER, 740, 15, Color(0.78, 0.62, 0.62))
+			if rready:
+				var rpulse := 0.7 + 0.3 * sin(flicker * 0.7)
+				draw_rect(Rect2(330, 360, 300, 52), Color(0.6, 0.18, 0.12, 0.9))
+				draw_rect(Rect2(330, 360, 300, 52), Color(1.0, 0.65, 0.45, rpulse), false, 2.0)
+				draw_string(font, Vector2(330, 394), "press 1 to REBIRTH", HORIZONTAL_ALIGNMENT_CENTER, 300, 22, Color(1.0, 0.92, 0.8))
 			else:
-				draw_rect(row_rect, Color(0.1, 0.09, 0.15, 0.9))
-			draw_rect(row_rect, Color(0.95, 0.78, 0.4, 0.9 if equipped else 0.35), false, 2.0 if equipped else 1.0)
-			# Level rows show a palette swatch strip so the colour change reads before buying.
-			if shop_tab == 1:
-				draw_rect(Rect2(96, row_y + 7, 12, 40), c["bg"])
-				draw_rect(Rect2(96, row_y + 7, 12, 40), c["border"], false, 1.5)
-				draw_rect(Rect2(110, row_y + 7, 6, 40), c["glow"])
-			var status := ""
-			var status_col := Color(1.0, 0.85, 0.5)
-			if equipped:
-				status = "EQUIPPED"
-				status_col = Color(0.55, 0.95, 0.7)
-			elif owned:
-				status = "OWNED - press %d" % (i + 1)
-			elif meta_total >= int(c["price"]):
-				status = "%d ash - press %d to buy" % [int(c["price"]), i + 1]
-			else:
-				status = "%d ash" % int(c["price"])
-				status_col = Color(0.6, 0.6, 0.72)
-			var text_x := 104.0 if shop_tab == 0 else 124.0
-			draw_string(font, Vector2(text_x, row_y + 23), "[%d] %s" % [i + 1, str(c["name"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.92, 0.75))
-			draw_string(font, Vector2(text_x, row_y + 44), str(c["desc"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.75, 0.75, 0.88))
-			draw_string(font, Vector2(520, row_y + 32), status, HORIZONTAL_ALIGNMENT_RIGHT, 336, 16, status_col)
-		draw_string(font, Vector2(0, 505), "press 1-%d to buy or equip      TAB switches tab      ESC to go back" % list.size(), HORIZONTAL_ALIGNMENT_CENTER, 960, 18, Color(0.65, 0.65, 0.8))
+				draw_rect(Rect2(330, 360, 300, 52), Color(0.1, 0.08, 0.12, 0.9))
+				draw_rect(Rect2(330, 360, 300, 52), Color(0.5, 0.42, 0.42, 0.7), false, 1.5)
+				draw_string(font, Vector2(330, 392), "need %d more ash" % (rcost - meta_total), HORIZONTAL_ALIGNMENT_CENTER, 300, 18, Color(0.7, 0.66, 0.72))
+			draw_string(font, Vector2(0, 505), "press 1 to REBIRTH      TAB switches tab      ESC to go back", HORIZONTAL_ALIGNMENT_CENTER, 960, 18, Color(0.65, 0.65, 0.8))
+		else:
+			var list: Array = CANDLES if shop_tab == 0 else STAGES
+			var owned_list: Array = owned_candles if shop_tab == 0 else owned_stages
+			var equipped_id: String = candle_id if shop_tab == 0 else stage_id
+			for i in list.size():
+				var c: Dictionary = list[i]
+				var cid := str(c["id"])
+				var owned := owned_list.has(cid)
+				var equipped := equipped_id == cid
+				var row_y := 98.0 + i * 60.0
+				var row_rect := Rect2(90, row_y, 780, 54)
+				if equipped:
+					draw_rect(row_rect, Color(0.22, 0.18, 0.12, 0.9))
+				else:
+					draw_rect(row_rect, Color(0.1, 0.09, 0.15, 0.9))
+				draw_rect(row_rect, Color(0.95, 0.78, 0.4, 0.9 if equipped else 0.35), false, 2.0 if equipped else 1.0)
+				# Level rows show a palette swatch strip so the colour change reads before buying.
+				if shop_tab == 1:
+					draw_rect(Rect2(96, row_y + 7, 12, 40), c["bg"])
+					draw_rect(Rect2(96, row_y + 7, 12, 40), c["border"], false, 1.5)
+					draw_rect(Rect2(110, row_y + 7, 6, 40), c["glow"])
+				var status := ""
+				var status_col := Color(1.0, 0.85, 0.5)
+				if equipped:
+					status = "EQUIPPED"
+					status_col = Color(0.55, 0.95, 0.7)
+				elif owned:
+					status = "OWNED - press %d" % (i + 1)
+				elif meta_total >= int(c["price"]):
+					status = "%d ash - press %d to buy" % [int(c["price"]), i + 1]
+				else:
+					status = "%d ash" % int(c["price"])
+					status_col = Color(0.6, 0.6, 0.72)
+				var text_x := 104.0 if shop_tab == 0 else 124.0
+				draw_string(font, Vector2(text_x, row_y + 23), "[%d] %s" % [i + 1, str(c["name"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.92, 0.75))
+				draw_string(font, Vector2(text_x, row_y + 44), str(c["desc"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.75, 0.75, 0.88))
+				draw_string(font, Vector2(520, row_y + 32), status, HORIZONTAL_ALIGNMENT_RIGHT, 336, 16, status_col)
+			draw_string(font, Vector2(0, 505), "press 1-%d to buy or equip      TAB switches tab      ESC to go back" % list.size(), HORIZONTAL_ALIGNMENT_CENTER, 960, 18, Color(0.65, 0.65, 0.8))
 
 	if state == "draft":
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.78))
@@ -1168,5 +1233,8 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, 960, 540), Color(0.02, 0.02, 0.05, 0.72))
 		draw_string(font, Vector2(0, 240), "YOUR FLAME WENT OUT", HORIZONTAL_ALIGNMENT_CENTER, 960, 44, Color(1.0, 0.8, 0.45))
 		draw_string(font, Vector2(0, 292), "score %d   survived %.1f s" % [score, elapsed], HORIZONTAL_ALIGNMENT_CENTER, 960, 24, Color(0.85, 0.85, 0.95))
-		draw_string(font, Vector2(0, 330), "banked %d ash   -   total ash %d" % [last_bank, meta_total], HORIZONTAL_ALIGNMENT_CENTER, 960, 20, Color(0.95, 0.78, 0.4))
+		var bank_line := "banked %d ash   -   total ash %d" % [last_bank, meta_total]
+		if rebirths > 0:
+			bank_line = "banked %d ash (x%.2f)   -   total ash %d" % [last_bank, _ash_mult(), meta_total]
+		draw_string(font, Vector2(0, 330), bank_line, HORIZONTAL_ALIGNMENT_CENTER, 960, 20, Color(0.95, 0.78, 0.4))
 		draw_string(font, Vector2(0, 384), "press R to light it again   /   M for main menu", HORIZONTAL_ALIGNMENT_CENTER, 960, 22, Color(0.7, 0.7, 0.85))
